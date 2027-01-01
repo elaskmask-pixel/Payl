@@ -1,4 +1,70 @@
-- name: Download and Start Playit Agent
+name: Windows RDP via Playit
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp-session:
+    name: Playit RDP (Loop ${{ matrix.loop }}/3)
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        loop: [1, 2, 3]
+
+    steps:
+      - name: Setup Windows RDP
+        shell: powershell
+        env:
+          LOGIN_PASS: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $acct = 'mamoonkhanowner'
+          $pwd = $env:LOGIN_PASS
+          if ([string]::IsNullOrWhiteSpace($pwd)) {
+            throw 'Missing secret RDP_PASSWORD. Repo Settings -> Secrets and variables -> Actions mein RDP_PASSWORD add karein.'
+          }
+
+          net accounts /minpwlen:1 | Out-Null
+          $securePwd = ConvertTo-SecureString -String $pwd -AsPlainText -Force
+          $badge = [char]::ConvertFromUtf32(0x1F525)
+          $fullLabel = "Developed By (${badge}SyEd NaQvI${badge})"
+
+          if (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue) {
+            Set-LocalUser -Name $acct -Password $securePwd -FullName $fullLabel -PasswordNeverExpires $true
+          } else {
+            New-LocalUser -Name $acct -Password $securePwd -FullName $fullLabel -PasswordNeverExpires | Out-Null
+          }
+          Enable-LocalUser -Name $acct
+
+          @('Administrators', 'Remote Desktop Users') | ForEach-Object {
+            $member = Get-LocalGroupMember -Group $_ -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$acct" }
+            if (-not $member) {
+              Add-LocalGroupMember -Group $_ -Member $acct
+            }
+          }
+
+          Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+          $machineCtx = [System.DirectoryServices.AccountManagement.PrincipalContext]::new('Machine')
+          if (-not $machineCtx.ValidateCredentials($acct, $pwd)) {
+            throw "Credential check failed for user $acct"
+          }
+
+          $tsBase = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
+          $tsTcp = Join-Path $tsBase 'WinStations\RDP-Tcp'
+          Set-ItemProperty -Path $tsBase -Name 'fDenyTSConnections' -Value 0 -Type DWord
+          Set-ItemProperty -Path $tsTcp -Name 'UserAuthentication' -Value 1 -Type DWord
+          Set-Service -Name 'TermService' -StartupType Automatic
+          Start-Service -Name 'TermService' -ErrorAction SilentlyContinue
+
+          if (-not (Get-NetFirewallRule -DisplayName 'Playit-RDP-In' -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName 'Playit-RDP-In' -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow | Out-Null
+          }
+          Write-Host "RDP ready for username: $acct"
+
+      - name: Download and Start Playit Agent
         shell: powershell
         env:
           AGENT_SECRET: ${{ secrets.PLAYIT_SECRET_KEY }}
@@ -28,25 +94,24 @@
             Start-Sleep -Seconds 15
           } else {
             $proc = Start-Process -FilePath $exePath -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-            Write-Host "Waiting for Playit claim link (open it in Chrome to approve)..."
+            Write-Host 'Waiting for Playit claim link (open it in Chrome to approve)...'
             $printed = $false
             for ($i = 0; $i -lt 90; $i++) {
               Start-Sleep -Seconds 2
               if (Test-Path $outLog) {
                 $txt = Get-Content $outLog -Raw -ErrorAction SilentlyContinue
                 if (-not $printed -and $txt -match 'https://playit\.gg/claim/\S+') {
-                  Write-Host "=== CLAIM LINK (OPEN IN CHROME) ==="
+                  Write-Host '=== CLAIM LINK (OPEN IN CHROME) ==='
                   Write-Host $matches[0]
-                  Write-Host "==================================="
+                  Write-Host '==================================='
                   $printed = $true
                 }
               }
               if (Test-Path $tomlPath) {
                 $t = Get-Content $tomlPath -Raw -ErrorAction SilentlyContinue
                 if ($t -match 'secret') {
-                  Write-Host "Agent claimed successfully!"
-                  Write-Host "Secret saved (add to GitHub Secret PLAYIT_SECRET_KEY for future loops):"
-                  Write-Host "Check your playit.gg dashboard -> Tunnels -> Add Tunnel (TCP, port 3389)."
+                  Write-Host 'Agent claimed successfully!'
+                  Write-Host 'Now go to playit.gg -> Tunnels -> Add Tunnel (TCP, port 3389).'
                   break
                 }
               }
@@ -55,7 +120,7 @@
             if (-not (Test-Path $tomlPath)) {
               if (Test-Path $outLog) { Get-Content $outLog -Tail 30 }
               if (Test-Path $errLog) { Get-Content $errLog -Tail 30 }
-              throw 'Claim link time out ho gaya — dobara Run workflow kar ke link jaldi approve karein.'
+              throw 'Claim link time out ho gaya - dobara Run workflow kar ke link jaldi approve karein.'
             }
           }
 
@@ -66,4 +131,30 @@
 
           "PLAYIT_PID=$($proc.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PLAYIT_EXE=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Playit agent running! Username: mamoonkhanowner"
+          Write-Host 'Playit agent running! Username: mamoonkhanowner'
+
+      - name: Keep Tunnel Alive (5 Hours)
+        shell: powershell
+        env:
+          AGENT_SECRET: ${{ secrets.PLAYIT_SECRET_KEY }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $stopAt = (Get-Date).AddMinutes(300)
+          $env:SECRET_KEY = $env:AGENT_SECRET
+          $exe = $env:PLAYIT_EXE
+
+          while ((Get-Date) -lt $stopAt) {
+            $running = Get-Process -Name 'playit' -ErrorAction SilentlyContinue
+            if (-not $running -and (Test-Path $exe)) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting Playit agent..."
+              if (-not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)) {
+                Start-Process -FilePath $exe -ArgumentList @($env:AGENT_SECRET) -WindowStyle Hidden | Out-Null
+              } else {
+                Start-Process -FilePath $exe -WindowStyle Hidden | Out-Null
+              }
+            }
+            $minsLeft = [math]::Max(0, [math]::Floor(($stopAt - (Get-Date)).TotalMinutes))
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Loop active | ~${minsLeft} min left"
+            Start-Sleep -Seconds 60
+          }
+          Write-Host '5-hour loop finished cleanly.'
