@@ -1,11 +1,11 @@
-name: Windows RDP via Playit
+name: Windows RDP via Bore
 
 on:
   workflow_dispatch:
 
 jobs:
   rdp-session:
-    name: Playit RDP (Loop ${{ matrix.loop }}/3)
+    name: Bore RDP (Loop ${{ matrix.loop }}/3)
     runs-on: windows-latest
     timeout-minutes: 340
     strategy:
@@ -59,153 +59,76 @@ jobs:
           Set-Service -Name 'TermService' -StartupType Automatic
           Start-Service -Name 'TermService' -ErrorAction SilentlyContinue
 
-          if (-not (Get-NetFirewallRule -DisplayName 'Playit-RDP-In' -ErrorAction SilentlyContinue)) {
-            New-NetFirewallRule -DisplayName 'Playit-RDP-In' -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow | Out-Null
+          if (-not (Get-NetFirewallRule -DisplayName 'Bore-RDP-In' -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName 'Bore-RDP-In' -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow | Out-Null
           }
           Write-Host "RDP ready for username: $acct"
 
-      - name: Download and Start Playit Agent
+      - name: Start Bore TCP Tunnel
         shell: powershell
-        env:
-          AGENT_SECRET: ${{ secrets.PLAYIT_SECRET_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $workDir = Join-Path $env:RUNNER_TEMP 'playit-bin'
-          $cfgDir = Join-Path $env:LOCALAPPDATA 'playit_gg'
-          New-Item -ItemType Directory -Force -Path $workDir, $cfgDir | Out-Null
+          $workDir = Join-Path $env:RUNNER_TEMP 'bore-bin'
+          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
-          $exePath = Join-Path $workDir 'playit.exe'
-          $dlUrl = 'https://github.com/playit-cloud/playit-agent/releases/download/v0.15.26/playit-windows-x86_64-signed.exe'
-          try {
-            $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/playit-cloud/playit-agent/releases/latest' -Headers @{ 'User-Agent' = 'gh-action' }
-            Write-Host ('Available Windows assets: ' + (($rel.assets | Where-Object { $_.name -match 'win' } | ForEach-Object { $_.name }) -join ', '))
-            $asset = $rel.assets | Where-Object { $_.name -match '^playit-windows-x86_64.*\.exe$' -and $_.name -notmatch 'gui' } | Select-Object -First 1
-            if (-not $asset) {
-              $asset = $rel.assets | Where-Object { $_.name -match 'cli.*windows.*\.exe$|windows.*x86_64.*\.exe$' -and $_.name -notmatch 'gui' } | Select-Object -First 1
-            }
-            if ($asset) { $dlUrl = $asset.browser_download_url }
-          } catch {}
+          $zipPath = Join-Path $workDir 'bore.zip'
+          $dlUrl = 'https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-pc-windows-msvc.zip'
+          Invoke-WebRequest -Uri $dlUrl -OutFile $zipPath -UseBasicParsing
+          Expand-Archive -Path $zipPath -DestinationPath $workDir -Force
 
-          Write-Host "Downloading: $dlUrl"
-          Invoke-WebRequest -Uri $dlUrl -OutFile $exePath -UseBasicParsing
+          $exePath = (Get-ChildItem -Path $workDir -Filter 'bore.exe' -Recurse | Select-Object -First 1).FullName
+          if (-not $exePath) { throw 'bore.exe not found after extract.' }
 
-          $helpText = ''
-          try {
-            $helpText = (& $exePath --help 2>&1 | Out-String)
-          } catch {}
-          Write-Host "--- playit --help ---"
-          Write-Host $helpText
-          Write-Host "---------------------"
-
-          $tomlPath = Join-Path $cfgDir 'playit.toml'
-          $outLog = Join-Path $workDir 'playit-out.log'
-          $errLog = Join-Path $workDir 'playit-err.log'
+          $outLog = Join-Path $workDir 'bore-out.log'
+          $errLog = Join-Path $workDir 'bore-err.log'
           Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
 
-          $argsList = @()
-          if ($helpText -match '--stdout') { $argsList += '--stdout' }
+          $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub') -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
 
-          if (-not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)) {
-            Set-Content -Path $tomlPath -Value "secret = `"$($env:AGENT_SECRET)`"" -Encoding ASCII
-            $env:SECRET_KEY = $env:AGENT_SECRET
-            if ($helpText -match '--secret\b') {
-              $argsList += @('--secret', $env:AGENT_SECRET)
-            } elseif ($helpText -match '--secret_path') {
-              $argsList += @('--secret_path', $tomlPath)
-            } elseif ($helpText -match '--secret-path') {
-              $argsList += @('--secret-path', $tomlPath)
-            }
-          } else {
-            if ($helpText -match '--secret_path') {
-              $argsList += @('--secret_path', $tomlPath)
-            } elseif ($helpText -match '--secret-path') {
-              $argsList += @('--secret-path', $tomlPath)
-            }
-          }
-
-          Write-Host ("Starting playit with args: " + ($argsList -join ' '))
-          if ($argsList.Count -gt 0) {
-            $proc = Start-Process -FilePath $exePath -ArgumentList $argsList -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-          } else {
-            $proc = Start-Process -FilePath $exePath -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-          }
-
-          $lastOutLen = 0
-          $lastErrLen = 0
-          $claimed = -not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)
-          $printedClaim = $false
-
-          for ($i = 0; $i -lt 90; $i++) {
-            Start-Sleep -Seconds 2
-            foreach ($pair in @(@($outLog, 'OUT'), @($errLog, 'ERR'))) {
-              $lp = $pair[0]
-              if (Test-Path $lp) {
-                $raw = Get-Content $lp -Raw -ErrorAction SilentlyContinue
-                if ($raw) {
-                  $clean = $raw -replace '\x1B\[[0-9;?]*[A-Za-z]', ''
-                  if ($pair[1] -eq 'OUT' -and $clean.Length -gt $lastOutLen) {
-                    Write-Host $clean.Substring($lastOutLen)
-                    $lastOutLen = $clean.Length
-                  }
-                  if ($pair[1] -eq 'ERR' -and $clean.Length -gt $lastErrLen) {
-                    Write-Host "[ERR] $($clean.Substring($lastErrLen))"
-                    $lastErrLen = $clean.Length
-                  }
-                  if (-not $claimed -and -not $printedClaim -and $clean -match 'https://playit\.gg/claim/\S+') {
-                    Write-Host '=== OPEN THIS LINK IN CHROME ==='
-                    Write-Host $matches[0]
-                    Write-Host '================================'
-                    $printedClaim = $true
-                  }
-                }
-              }
-            }
-
-            if ($claimed -and $i -ge 6) { break }
-
-            if (-not $claimed -and (Test-Path $tomlPath)) {
-              $t = Get-Content $tomlPath -Raw -ErrorAction SilentlyContinue
-              if ($t -match 'secret') {
-                Write-Host 'Agent claimed successfully! Now go to playit.gg -> Tunnels -> Add Tunnel (TCP, 127.0.0.1, port 3389).'
-                $claimed = $true
-                break
-              }
+          $addr = $null
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 1
+            $combined = ''
+            if (Test-Path $outLog) { $combined += (Get-Content $outLog -Raw -ErrorAction SilentlyContinue) }
+            if (Test-Path $errLog) { $combined += (Get-Content $errLog -Raw -ErrorAction SilentlyContinue) }
+            if ($combined -match 'bore\.pub:(\d+)') {
+              $addr = "bore.pub:$($matches[1])"
+              break
             }
             if ($proc.HasExited) { break }
           }
 
-          if ($proc.HasExited -and -not $claimed) {
-            throw 'Playit exited before claim finished.'
+          if (-not $addr) {
+            if (Test-Path $outLog) { Get-Content $outLog -Tail 20 }
+            if (Test-Path $errLog) { Get-Content $errLog -Tail 20 }
+            throw 'Could not get bore.pub address.'
           }
 
-          "PLAYIT_EXE=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "PLAYIT_TOML=$tomlPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "PLAYIT_ARGS=$($argsList -join '|')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host 'Playit agent running! Username: mamoonkhanowner'
+          Write-Host '===================================='
+          Write-Host "PC NAME / IP : $addr"
+          Write-Host "USERNAME     : mamoonkhanowner"
+          Write-Host "PASSWORD     : (your RDP_PASSWORD secret)"
+          Write-Host '===================================='
+          "BORE_EXE=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "BORE_PORT=$($matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Keep Tunnel Alive (5 Hours)
         shell: powershell
-        env:
-          AGENT_SECRET: ${{ secrets.PLAYIT_SECRET_KEY }}
         run: |
           $ErrorActionPreference = 'Continue'
           $stopAt = (Get-Date).AddMinutes(300)
-          $env:SECRET_KEY = $env:AGENT_SECRET
-          $exe = $env:PLAYIT_EXE
-          $rArgs = if ($env:PLAYIT_ARGS) { $env:PLAYIT_ARGS -split '\|' } else { @() }
+          $exe = $env:BORE_EXE
+          $port = $env:BORE_PORT
 
           while ((Get-Date) -lt $stopAt) {
-            $running = Get-Process -Name 'playit' -ErrorAction SilentlyContinue
+            $running = Get-Process -Name 'bore' -ErrorAction SilentlyContinue
             if (-not $running -and (Test-Path $exe)) {
-              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting Playit agent..."
-              if ($rArgs.Count -gt 0) {
-                Start-Process -FilePath $exe -ArgumentList $rArgs -WindowStyle Hidden | Out-Null
-              } else {
-                Start-Process -FilePath $exe -WindowStyle Hidden | Out-Null
-              }
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting bore on port $port..."
+              $rArgs = if ($port) { @('local', '3389', '--to', 'bore.pub', '--port', $port) } else { @('local', '3389', '--to', 'bore.pub') }
+              Start-Process -FilePath $exe -ArgumentList $rArgs -WindowStyle Hidden | Out-Null
             }
             $minsLeft = [math]::Max(0, [math]::Floor(($stopAt - (Get-Date)).TotalMinutes))
-            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Loop active | ~${minsLeft} min left"
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] bore.pub:$port active | ~${minsLeft} min left"
             Start-Sleep -Seconds 60
           }
           Write-Host '5-hour loop finished cleanly.'
