@@ -1,138 +1,238 @@
-name: Windows RDP via Bore
+name: Windows Browser RDP (Cloudflare)
 
 on:
   workflow_dispatch:
 
 jobs:
-  rdp-session:
-    name: Bore RDP (Loop ${{ matrix.loop }}/3)
+  windows-browser-rdp:
+    name: Win Browser (${{ matrix.loop }}/3)
     runs-on: windows-latest
     timeout-minutes: 340
     strategy:
-      max-parallel: 1
       fail-fast: false
+      max-parallel: 1
       matrix:
         loop: [1, 2, 3]
 
     steps:
-      - name: Setup Windows RDP
-        shell: powershell
+      - name: Setup TightVNC and noVNC
+        shell: pwsh
         env:
-          LOGIN_PASS: ${{ secrets.RDP_PASSWORD }}
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $acct = 'mamoonkhanowner'
-          $pwd = $env:LOGIN_PASS
-          if ([string]::IsNullOrWhiteSpace($pwd)) {
-            throw 'Missing secret RDP_PASSWORD.'
+
+          $rawPwd = $env:RDP_PASSWORD
+          if ([string]::IsNullOrWhiteSpace($rawPwd)) {
+            throw 'RDP_PASSWORD secret is empty. Add it in Settings -> Secrets and variables -> Actions.'
           }
 
-          net accounts /minpwlen:1 | Out-Null
-          $securePwd = ConvertTo-SecureString -String $pwd -AsPlainText -Force
-          $badge = [char]::ConvertFromUtf32(0x1F525)
-          $fullLabel = "Developed By (${badge}SyEd NaQvI${badge})"
+          Write-Host 'Installing TightVNC Server...'
+          choco install tightvnc -y --no-progress | Out-Host
 
-          if (Get-LocalUser -Name $acct -ErrorAction SilentlyContinue) {
-            Set-LocalUser -Name $acct -Password $securePwd -FullName $fullLabel -PasswordNeverExpires $true
-          } else {
-            New-LocalUser -Name $acct -Password $securePwd -FullName $fullLabel -PasswordNeverExpires | Out-Null
+          $tvnService = Get-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
+          if (-not $tvnService) {
+            throw 'TightVNC service (tvnserver) was not found after installation.'
           }
-          Enable-LocalUser -Name $acct
 
-          @('Administrators', 'Remote Desktop Users') | ForEach-Object {
-            $member = Get-LocalGroupMember -Group $_ -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "*\$acct" }
-            if (-not $member) {
-              Add-LocalGroupMember -Group $_ -Member $acct
+          Stop-Service -Name 'tvnserver' -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+
+          $vncPass = $rawPwd.Substring(0, [Math]::Min(8, $rawPwd.Length))
+          $plainBytes = New-Object byte[] 8
+          $asciiBytes = [System.Text.Encoding]::ASCII.GetBytes($vncPass)
+          [Array]::Copy($asciiBytes, $plainBytes, [Math]::Min(8, $asciiBytes.Length))
+
+          $rfbKey = [byte[]](0xE8, 0x4A, 0xD6, 0x60, 0xC4, 0x72, 0x1A, 0xE0)
+          $des = [System.Security.Cryptography.DES]::Create()
+          $des.Mode = [System.Security.Cryptography.CipherMode]::ECB
+          $des.Padding = [System.Security.Cryptography.PaddingMode]::None
+          $des.Key = $rfbKey
+          $encryptedPwd = $des.CreateEncryptor().TransformFinalBlock($plainBytes, 0, 8)
+          $des.Dispose()
+
+          $regPath = 'HKLM:\SOFTWARE\TightVNC\Server'
+          if (-not (Test-Path $regPath)) {
+            New-Item -Path $regPath -Force | Out-Null
+          }
+          Set-ItemProperty -Path $regPath -Name 'Password' -Value $encryptedPwd -Type Binary
+          Set-ItemProperty -Path $regPath -Name 'ControlPassword' -Value $encryptedPwd -Type Binary
+          Set-ItemProperty -Path $regPath -Name 'UseVncAuthentication' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'UseControlAuthentication' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AcceptRfbConnections' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AllowLoopback' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RfbPort' -Value 5900 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'LoopbackOnly' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RemoveWallpaper' -Value 1 -Type DWord
+
+          Start-Service -Name 'tvnserver'
+          Start-Sleep -Seconds 3
+
+          $vncReady = $false
+          for ($i = 0; $i -lt 15; $i++) {
+            $client = New-Object System.Net.Sockets.TcpClient
+            try {
+              $client.Connect('127.0.0.1', 5900)
+              if ($client.Connected) {
+                $vncReady = $true
+                break
+              }
+            } catch {
+              Start-Sleep -Seconds 1
+            } finally {
+              $client.Dispose()
+            }
+          }
+          if (-not $vncReady) {
+            throw 'TightVNC did not start listening on 127.0.0.1:5900.'
+          }
+          Write-Host 'TightVNC is running on 127.0.0.1:5900'
+
+          $workDir = 'C:\browser-rdp'
+          New-Item -ItemType Directory -Path $workDir -Force | Out-Null
+
+          Write-Host 'Installing websockify...'
+          python -m pip install --quiet --disable-pip-version-check websockify
+
+          Write-Host 'Downloading noVNC...'
+          $novncZip = Join-Path $workDir 'novnc.zip'
+          Invoke-WebRequest -Uri 'https://github.com/novnc/noVNC/archive/refs/heads/master.zip' -OutFile $novncZip -UseBasicParsing
+          Expand-Archive -Path $novncZip -DestinationPath $workDir -Force
+          Remove-Item $novncZip -Force
+
+          $novncDir = Join-Path $workDir 'noVNC-master'
+          if (-not (Test-Path (Join-Path $novncDir 'vnc.html'))) {
+            throw 'noVNC files were not extracted properly.'
+          }
+          Copy-Item -Path (Join-Path $novncDir 'vnc.html') -Destination (Join-Path $novncDir 'index.html') -Force
+
+          Write-Host 'Downloading cloudflared...'
+          $cfExe = Join-Path $workDir 'cloudflared.exe'
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cfExe -UseBasicParsing
+
+          Write-Host 'Setup completed successfully.'
+
+      - name: Start Browser Tunnel and Keep Alive (5 Hours)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $workDir = 'C:\browser-rdp'
+          $novncDir = Join-Path $workDir 'noVNC-master'
+          $cfExe = Join-Path $workDir 'cloudflared.exe'
+          $wsOut = Join-Path $workDir 'websockify.out.log'
+          $wsErr = Join-Path $workDir 'websockify.err.log'
+          $cfLog = Join-Path $workDir 'cloudflared.log'
+
+          function Read-SharedText([string]$Path) {
+            if (-not (Test-Path $Path)) { return '' }
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            try {
+              $sr = New-Object System.IO.StreamReader($fs)
+              try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+            } finally {
+              $fs.Dispose()
             }
           }
 
-          Add-Type -AssemblyName System.DirectoryServices.AccountManagement
-          $machineCtx = [System.DirectoryServices.AccountManagement.PrincipalContext]::new('Machine')
-          if (-not $machineCtx.ValidateCredentials($acct, $pwd)) {
-            throw "Credential check failed for user $acct"
-          }
-
-          $tsBase = 'HKLM:\System\CurrentControlSet\Control\Terminal Server'
-          $tsTcp = Join-Path $tsBase 'WinStations\RDP-Tcp'
-          Set-ItemProperty -Path $tsBase -Name 'fDenyTSConnections' -Value 0 -Type DWord
-          Set-ItemProperty -Path $tsTcp -Name 'UserAuthentication' -Value 1 -Type DWord
-          Set-Service -Name 'TermService' -StartupType Automatic
-          Start-Service -Name 'TermService' -ErrorAction SilentlyContinue
-
-          if (-not (Get-NetFirewallRule -DisplayName 'Bore-RDP-In' -ErrorAction SilentlyContinue)) {
-            New-NetFirewallRule -DisplayName 'Bore-RDP-In' -Direction Inbound -Protocol TCP -LocalPort 3389 -Action Allow | Out-Null
-          }
-          Write-Host "RDP ready for username: $acct"
-
-      - name: Start and Keep Bore Tunnel Alive (5 Hours)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $workDir = Join-Path $env:RUNNER_TEMP 'bore-bin'
-          New-Item -ItemType Directory -Force -Path $workDir | Out-Null
-
-          $zipPath = Join-Path $workDir 'bore.zip'
-          $dlUrl = 'https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-pc-windows-msvc.zip'
-          Invoke-WebRequest -Uri $dlUrl -OutFile $zipPath -UseBasicParsing
-          Expand-Archive -Path $zipPath -DestinationPath $workDir -Force
-
-          $exePath = (Get-ChildItem -Path $workDir -Filter 'bore.exe' -Recurse | Select-Object -First 1).FullName
-          if (-not $exePath) { throw 'bore.exe not found after extract.' }
-
-          $outLog = Join-Path $workDir 'bore-out.log'
-          $errLog = Join-Path $workDir 'bore-err.log'
-          Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
-
-          $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub') -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-
-          $port = $null
-          for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Seconds 1
-            $combined = ''
-            if (Test-Path $outLog) { $combined += (Get-Content $outLog -Raw -ErrorAction SilentlyContinue) }
-            if (Test-Path $errLog) { $combined += (Get-Content $errLog -Raw -ErrorAction SilentlyContinue) }
-            if ($combined -match 'bore\.pub:(\d+)') {
-              $port = $matches[1]
-              break
-            }
-            if ($proc.HasExited) { break }
-          }
-
-          if (-not $port) {
-            if (Test-Path $outLog) { Get-Content $outLog -Tail 20 }
-            if (Test-Path $errLog) { Get-Content $errLog -Tail 20 }
-            throw 'Could not get bore.pub address.'
-          }
-
-          Write-Host '===================================='
-          Write-Host "PC NAME / IP : bore.pub:$port"
-          Write-Host "USERNAME     : mamoonkhanowner"
-          Write-Host "PASSWORD     : (your RDP_PASSWORD secret)"
-          Write-Host '===================================='
-
-          $stopAt = (Get-Date).AddMinutes(300)
-          while ((Get-Date) -lt $stopAt) {
-            Start-Sleep -Seconds 60
-            if ($proc.HasExited) {
-              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Bore exited, reconnecting..."
-              if (Test-Path $errLog) { Get-Content $errLog -Tail 5 }
-              Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
-              $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub', '--port', $port) -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-              Start-Sleep -Seconds 3
-              if ($proc.HasExited) {
-                Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
-                $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub') -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-                Start-Sleep -Seconds 5
-                $c = ''
-                if (Test-Path $outLog) { $c += (Get-Content $outLog -Raw -ErrorAction SilentlyContinue) }
-                if (Test-Path $errLog) { $c += (Get-Content $errLog -Raw -ErrorAction SilentlyContinue) }
-                if ($c -match 'bore\.pub:(\d+)') {
-                  $port = $matches[1]
-                  Write-Host "NEW PC NAME / IP : bore.pub:$port"
-                }
+          function Wait-LocalPort([int]$Port, [int]$Seconds) {
+            for ($i = 0; $i -lt $Seconds; $i++) {
+              $client = New-Object System.Net.Sockets.TcpClient
+              try {
+                $client.Connect('127.0.0.1', $Port)
+                if ($client.Connected) { return $true }
+              } catch {
+                Start-Sleep -Seconds 1
+              } finally {
+                $client.Dispose()
               }
             }
-            $minsLeft = [math]::Max(0, [math]::Floor(($stopAt - (Get-Date)).TotalMinutes))
-            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] LIVE bore.pub:$port | ~${minsLeft} min left"
+            return $false
           }
-          Write-Host '5-hour loop finished cleanly.'
+
+          function Start-Websockify {
+            Remove-Item $wsOut, $wsErr -Force -ErrorAction SilentlyContinue
+            $pyExe = (Get-Command python -ErrorAction Stop).Source
+            $proc = Start-Process -FilePath $pyExe -ArgumentList '-m','websockify','--web',$novncDir,'6080','127.0.0.1:5900' -RedirectStandardOutput $wsOut -RedirectStandardError $wsErr -NoNewWindow -PassThru
+            if (-not (Wait-LocalPort -Port 6080 -Seconds 20)) {
+              $errText = Read-SharedText $wsErr
+              throw "websockify failed to start on port 6080. $errText"
+            }
+            return $proc
+          }
+
+          function Start-CloudflareTunnel {
+            Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+            $proc = Start-Process -FilePath $cfExe -ArgumentList 'tunnel','--no-autoupdate','--protocol','http2','--url','http://127.0.0.1:6080','--logfile',$cfLog -NoNewWindow -PassThru
+            $tunnelUrl = $null
+            for ($i = 0; $i -lt 45; $i++) {
+              Start-Sleep -Seconds 1
+              $logText = Read-SharedText $cfLog
+              if ($logText -match 'https://[a-z0-9-]+\.trycloudflare\.com') {
+                $tunnelUrl = $Matches[0]
+                break
+              }
+              if ($proc.HasExited) {
+                throw "cloudflared exited early. Log: $logText"
+              }
+            }
+            if (-not $tunnelUrl) {
+              $logText = Read-SharedText $cfLog
+              throw "Could not get trycloudflare URL. Log: $logText"
+            }
+            return [PSCustomObject]@{
+              Process = $proc
+              Url     = $tunnelUrl
+            }
+          }
+
+          function Show-Banner([string]$BaseUrl) {
+            $fullUrl = "$BaseUrl/vnc.html?autoconnect=true&resize=scale"
+            Write-Host ''
+            Write-Host '========================================================'
+            Write-Host "BROWSER LINK : $fullUrl"
+            Write-Host "SHORT LINK   : $BaseUrl"
+            Write-Host 'VNC PASSWORD : First 8 chars of your RDP_PASSWORD secret'
+            Write-Host '========================================================'
+            Write-Host ''
+          }
+
+          $wsProc = Start-Websockify
+          $cfState = Start-CloudflareTunnel
+          Show-Banner -BaseUrl $cfState.Url
+
+          $deadline = (Get-Date).AddMinutes(300)
+          $tick = 0
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 30
+            $tick++
+
+            $svc = Get-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
+            if ($svc -and $svc.Status -ne 'Running') {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting tvnserver..."
+              Start-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
+            }
+
+            if ($wsProc.HasExited) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting websockify..."
+              $wsProc = Start-Websockify
+            }
+
+            if ($cfState.Process.HasExited) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Cloudflare tunnel restarted, fetching new link..."
+              $cfState = Start-CloudflareTunnel
+              Show-Banner -BaseUrl $cfState.Url
+            }
+
+            if (($tick % 10) -eq 0) {
+              $minsLeft = [Math]::Max(0, [Math]::Round(($deadline - (Get-Date)).TotalMinutes))
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] LIVE | ~$minsLeft min left | $($cfState.Url)/vnc.html?autoconnect=true&resize=scale"
+            }
+          }
+
+          if ($cfState.Process -and -not $cfState.Process.HasExited) {
+            Stop-Process -Id $cfState.Process.Id -Force -ErrorAction SilentlyContinue
+          }
+          if ($wsProc -and -not $wsProc.HasExited) {
+            Stop-Process -Id $wsProc.Id -Force -ErrorAction SilentlyContinue
+          }
