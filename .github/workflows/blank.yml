@@ -64,7 +64,7 @@ jobs:
           }
           Write-Host "RDP ready for username: $acct"
 
-      - name: Start Bore TCP Tunnel
+      - name: Start and Keep Bore Tunnel Alive (5 Hours)
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
@@ -85,50 +85,54 @@ jobs:
 
           $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub') -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
 
-          $addr = $null
+          $port = $null
           for ($i = 0; $i -lt 30; $i++) {
             Start-Sleep -Seconds 1
             $combined = ''
             if (Test-Path $outLog) { $combined += (Get-Content $outLog -Raw -ErrorAction SilentlyContinue) }
             if (Test-Path $errLog) { $combined += (Get-Content $errLog -Raw -ErrorAction SilentlyContinue) }
             if ($combined -match 'bore\.pub:(\d+)') {
-              $addr = "bore.pub:$($matches[1])"
+              $port = $matches[1]
               break
             }
             if ($proc.HasExited) { break }
           }
 
-          if (-not $addr) {
+          if (-not $port) {
             if (Test-Path $outLog) { Get-Content $outLog -Tail 20 }
             if (Test-Path $errLog) { Get-Content $errLog -Tail 20 }
             throw 'Could not get bore.pub address.'
           }
 
           Write-Host '===================================='
-          Write-Host "PC NAME / IP : $addr"
+          Write-Host "PC NAME / IP : bore.pub:$port"
           Write-Host "USERNAME     : mamoonkhanowner"
           Write-Host "PASSWORD     : (your RDP_PASSWORD secret)"
           Write-Host '===================================='
-          "BORE_EXE=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "BORE_PORT=$($matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Keep Tunnel Alive (5 Hours)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Continue'
           $stopAt = (Get-Date).AddMinutes(300)
-          $exe = $env:BORE_EXE
-          $port = $env:BORE_PORT
-
           while ((Get-Date) -lt $stopAt) {
-            $running = Get-Process -Name 'bore' -ErrorAction SilentlyContinue
-            if (-not $running -and (Test-Path $exe)) {
-              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting bore on port $port..."
-              $rArgs = if ($port) { @('local', '3389', '--to', 'bore.pub', '--port', $port) } else { @('local', '3389', '--to', 'bore.pub') }
-              Start-Process -FilePath $exe -ArgumentList $rArgs -WindowStyle Hidden | Out-Null
+            Start-Sleep -Seconds 60
+            if ($proc.HasExited) {
+              Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Bore exited, reconnecting..."
+              if (Test-Path $errLog) { Get-Content $errLog -Tail 5 }
+              Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
+              $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub', '--port', $port) -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+              Start-Sleep -Seconds 3
+              if ($proc.HasExited) {
+                Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
+                $proc = Start-Process -FilePath $exePath -ArgumentList @('local', '3389', '--to', 'bore.pub') -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+                Start-Sleep -Seconds 5
+                $c = ''
+                if (Test-Path $outLog) { $c += (Get-Content $outLog -Raw -ErrorAction SilentlyContinue) }
+                if (Test-Path $errLog) { $c += (Get-Content $errLog -Raw -ErrorAction SilentlyContinue) }
+                if ($c -match 'bore\.pub:(\d+)') {
+                  $port = $matches[1]
+                  Write-Host "NEW PC NAME / IP : bore.pub:$port"
+                }
+              }
             }
             $minsLeft = [math]::Max(0, [math]::Floor(($stopAt - (Get-Date)).TotalMinutes))
-            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] bore.pub:$port active | ~${minsLeft} min left"
-            Start-Sleep -Seconds 60
+            Write-Host "[$(Get-Date -Format 'HH:mm:ss')] LIVE bore.pub:$port | ~${minsLeft} min left"
           }
           Write-Host '5-hour loop finished cleanly.'
