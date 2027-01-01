@@ -1,3 +1,13 @@
+# =====================================================================
+#  SYED RDP Desktop 2027 - Standalone Direct-Link Workflow
+#  Copyright (c) 2027 SyEd NaQvI. All Rights Reserved.
+#
+#  Owner / Admin : SyEd NaQvI
+#  Notice        : Unauthorized copying, editing, redistribution, or
+#                  removal of attribution is not permitted without
+#                  written permission from the owner (SyEd NaQvI).
+# =====================================================================
+
 name: SYED Windows Server 2025 (6H Direct Link)
 
 on:
@@ -611,61 +621,132 @@ jobs:
           Copy-Item -Path (Join-Path $novncRoot.FullName 'core') -Destination (Join-Path $novncDst 'core') -Recurse -Force
           Copy-Item -Path (Join-Path $novncRoot.FullName 'vendor') -Destination (Join-Path $novncDst 'vendor') -Recurse -Force
 
-          # Full-screen touch/mobile-friendly viewer (instant local arrow on touch, native cursor on desktop PC)
+          # Full-screen viewer: single smooth small arrow on touch + collapsible flush-right dock
           $viewerHtml = @'
           <!doctype html>
           <html lang="en">
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
-            <title>SYED Windows 2025 Desktop</title>
+            <title>SYED RDP Desktop 2027</title>
             <style>
               * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-              html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; touch-action: none; }
+              html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
               #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; background: #000; overflow: hidden; }
               #screen { width: 100%; height: 100%; }
               #screen canvas { display: block; outline: none; }
-              #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #050505; color: #e5e7eb; font-size: 14px; z-index: 40; transition: opacity .2s; }
+              body.touch-mode > canvas { display: none !important; visibility: hidden !important; opacity: 0 !important; }
+              body.touch-mode #screen, body.touch-mode #screen canvas { pointer-events: none !important; cursor: none !important; }
+              #touchLayer { position: fixed; inset: 0; z-index: 20; touch-action: none; display: none; background: transparent; }
+              body.touch-mode #touchLayer { display: block; }
+              #status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #050505; color: #e5e7eb; font-size: 14px; z-index: 50; transition: opacity .2s; }
               #status.hide { opacity: 0; pointer-events: none; }
-              #cursor { position: fixed; top: 0; left: 0; width: 22px; height: 22px; pointer-events: none; z-index: 30; transform: translate3d(-100px,-100px,0); display: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.9)); }
-              #bar { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 35; background: rgba(15,15,18,.78); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 6px; backdrop-filter: blur(8px); }
-              #bar button { width: 36px; height: 36px; border: 0; border-radius: 8px; background: rgba(255,255,255,.08); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; }
-              #bar button:active { background: rgba(56,189,248,.45); }
-              #kbd { position: fixed; left: -9999px; top: 0; opacity: 0; }
+              #cursor { position: fixed; top: 0; left: 0; width: 16px; height: 16px; pointer-events: none; z-index: 30; transform: translate3d(-100px,-100px,0); display: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.85)); will-change: transform; }
+              #dockWrap { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 40; display: flex; align-items: center; }
+              #dockTab { display: none; width: 22px; height: 56px; border: 1px solid rgba(148,163,184,.45); border-right: 0; border-radius: 10px 0 0 10px; background: rgba(13,19,31,.82); color: #e2e8f0; padding: 0; cursor: pointer; align-items: center; justify-content: center; box-shadow: -2px 4px 14px rgba(0,0,0,.5); backdrop-filter: blur(10px); }
+              #dockPanel { display: flex; flex-direction: column; gap: 6px; padding: 8px 6px; border: 1px solid rgba(148,163,184,.35); border-right: 0; border-radius: 12px 0 0 12px; background: rgba(13,19,31,.90); box-shadow: -4px 8px 24px rgba(0,0,0,.6); backdrop-filter: blur(12px); width: 78px; }
+              #dockWrap.collapsed #dockPanel { display: none; }
+              #dockWrap.collapsed #dockTab { display: flex; }
+              .dock-btn { width: 100%; border: 0; border-radius: 8px; background: rgba(255,255,255,.07); color: #f1f5f9; padding: 7px 4px; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 10px; font-weight: 600; line-height: 1.1; text-align: center; }
+              .dock-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+              .dock-btn.active { background: #2563eb; color: #fff; }
+              .dock-btn:active { background: #1d4ed8; color: #fff; }
+              .dock-sep { height: 1px; width: 100%; background: rgba(148,163,184,.25); margin: 1px 0; }
+              .dock-hide { background: rgba(255,255,255,.04); color: #cbd5e1; padding: 5px 4px; flex-direction: row; gap: 2px; font-size: 10px; }
+              #kbd { position: fixed; left: -9999px; top: 0; opacity: 0; width: 1px; height: 1px; }
             </style>
           </head>
           <body>
             <div id="stage"><div id="screen"></div></div>
+            <div id="touchLayer"></div>
             <svg id="cursor" viewBox="0 0 24 24"><path d="M3 2l7.2 19 2.6-7.6L20.5 11 3 2z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/></svg>
-            <div id="bar">
-              <button id="btnScale" title="Toggle Fill/Fit">F</button>
-              <button id="btnKey" title="Keyboard">K</button>
-              <button id="btnCad" title="Ctrl+Alt+Del">C</button>
-              <button id="btnReload" title="Reconnect">R</button>
+
+            <div id="dockWrap">
+              <button id="dockTab" type="button" title="Show Bar" aria-label="Show Bar">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div id="dockPanel">
+                <button id="btnScale" class="dock-btn" type="button" title="Fit or Zoom Screen">
+                  <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35M11 8v6M8 11h6"/></svg>
+                  <span id="lblScale">Zoom</span>
+                </button>
+                <button id="btnKey" class="dock-btn" type="button" title="Toggle Keyboard">
+                  <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>
+                  <span>Keyboard</span>
+                </button>
+                <button id="btnRclick" class="dock-btn" type="button" title="Right Click at Arrow">
+                  <svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7M12 7h6"/></svg>
+                  <span>Right Click</span>
+                </button>
+                <button id="btnCad" class="dock-btn" type="button" title="Send Ctrl+Alt+Del">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
+                  <span>Ctrl+Alt+Del</span>
+                </button>
+                <button id="btnReload" class="dock-btn" type="button" title="Reconnect Desktop">
+                  <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.3-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.3 6.4L3 16"/><path d="M3 21v-5h5"/></svg>
+                  <span>Reconnect</span>
+                </button>
+                <div class="dock-sep"></div>
+                <button id="btnHide" class="dock-btn dock-hide" type="button" title="Hide Bar" aria-label="Hide Bar">
+                  <span>Hide</span>
+                  <svg viewBox="0 0 24 24" width="12" height="12"><path d="M9 18l6-6-6-6"/></svg>
+                </button>
+              </div>
             </div>
+
             <input id="kbd" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-            <div id="status">Connecting to Windows Server 2025...</div>
+            <div id="status">Connecting to SYED RDP Desktop 2027...</div>
             <script type="module">
               import RFB from '/novnc/core/rfb.js';
 
               const screenEl = document.getElementById('screen');
+              const touchLayer = document.getElementById('touchLayer');
               const statusEl = document.getElementById('status');
               const cursorEl = document.getElementById('cursor');
               const kbdEl = document.getElementById('kbd');
-              const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+              const dockWrap = document.getElementById('dockWrap');
+              const btnScale = document.getElementById('btnScale');
+              const lblScale = document.getElementById('lblScale');
+              const btnKey = document.getElementById('btnKey');
+              const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+
+              if (isTouch) document.body.classList.add('touch-mode');
+
               let rfb = null;
-              let fillMode = true;
+              let fitMode = true;
+              let kbdOpen = false;
               let cx = window.innerWidth / 2;
               let cy = window.innerHeight / 2;
               let activeId = null;
               let startX = 0, startY = 0, lastX = 0, lastY = 0, moved = false, downTime = 0, lastTap = 0;
+              let hideTimer = null;
 
-              function hideNativeCursor() {
-                if (!isTouch) return;
-                const cvs = screenEl.querySelectorAll('canvas');
-                cvs.forEach((c) => { c.style.cursor = 'none'; });
+              function killNativeCursor() {
+                if (!isTouch || !rfb) return;
+                try { rfb.showDotCursor = false; } catch {}
+                try {
+                  const cur = rfb._cursor;
+                  if (cur) {
+                    if (cur._canvas) {
+                      cur._canvas.style.display = 'none';
+                      cur._canvas.style.visibility = 'hidden';
+                      cur._canvas.style.opacity = '0';
+                    }
+                    if (!cur.__syedMuted) {
+                      cur.__syedMuted = true;
+                      cur.change = () => {};
+                      cur.move = () => {};
+                    }
+                  }
+                } catch {}
+                try {
+                  if (rfb._canvas) {
+                    rfb._canvas.style.cursor = 'none';
+                    rfb._canvas.style.pointerEvents = 'none';
+                  }
+                } catch {}
                 cursorEl.style.display = 'block';
-                cursorEl.style.transform = 'translate3d(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px,0)';
+                cursorEl.style.transform = 'translate3d(' + Math.round(cx - 2) + 'px,' + Math.round(cy - 1) + 'px,0)';
               }
 
               function toRemote(x, y) {
@@ -673,8 +754,8 @@ jobs:
                 if (!c || !rfb) return null;
                 const r = c.getBoundingClientRect();
                 if (r.width <= 0 || r.height <= 0) return null;
-                const fw = c.width || 720;
-                const fh = c.height || 1104;
+                const fw = rfb._fbWidth || c.width || 720;
+                const fh = rfb._fbHeight || c.height || 1104;
                 const rx = Math.max(0, Math.min(fw - 1, Math.round(((x - r.left) / r.width) * fw)));
                 const ry = Math.max(0, Math.min(fh - 1, Math.round(((y - r.top) / r.height) * fh)));
                 return { x: rx, y: ry };
@@ -690,52 +771,67 @@ jobs:
               function moveLocal(x, y) {
                 cx = Math.max(0, Math.min(window.innerWidth - 1, x));
                 cy = Math.max(0, Math.min(window.innerHeight - 1, y));
-                cursorEl.style.transform = 'translate3d(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px,0)';
+                cursorEl.style.transform = 'translate3d(' + Math.round(cx - 2) + 'px,' + Math.round(cy - 1) + 'px,0)';
               }
 
               if (isTouch) {
-                screenEl.addEventListener('pointerdown', (e) => {
+                touchLayer.addEventListener('pointerdown', (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
                   if (activeId !== null) return;
                   activeId = e.pointerId;
-                  screenEl.setPointerCapture(e.pointerId);
+                  try { touchLayer.setPointerCapture(e.pointerId); } catch {}
                   startX = lastX = e.clientX;
                   startY = lastY = e.clientY;
                   moved = false;
                   downTime = Date.now();
-                }, { passive: true });
-                screenEl.addEventListener('pointermove', (e) => {
+                }, { passive: false });
+
+                touchLayer.addEventListener('pointermove', (e) => {
                   if (e.pointerId !== activeId) return;
+                  e.preventDefault();
+                  e.stopPropagation();
                   const dx = e.clientX - lastX;
                   const dy = e.clientY - lastY;
-                  lastX = e.clientX; lastY = e.clientY;
-                  if (Math.hypot(e.clientX - startX, e.clientY - startY) > 6) moved = true;
+                  lastX = e.clientX;
+                  lastY = e.clientY;
+                  if (Math.hypot(e.clientX - startX, e.clientY - startY) > 5) moved = true;
                   moveLocal(cx + dx * 1.15, cy + dy * 1.15);
                   sendPtr(cx, cy, 0);
-                }, { passive: true });
-                screenEl.addEventListener('pointerup', (e) => {
+                }, { passive: false });
+
+                const finishTouch = (e) => {
                   if (e.pointerId !== activeId) return;
+                  e.preventDefault();
+                  e.stopPropagation();
                   activeId = null;
                   if (!moved) {
                     const dt = Date.now() - downTime;
-                    if (dt > 550) {
-                      sendPtr(cx, cy, 4); setTimeout(() => sendPtr(cx, cy, 0), 40);
+                    if (dt > 520) {
+                      sendPtr(cx, cy, 4);
+                      setTimeout(() => sendPtr(cx, cy, 0), 40);
                     } else {
-                      sendPtr(cx, cy, 1); setTimeout(() => sendPtr(cx, cy, 0), 30);
+                      sendPtr(cx, cy, 1);
+                      setTimeout(() => sendPtr(cx, cy, 0), 30);
                       const now = Date.now();
                       if (now - lastTap < 320) {
-                        setTimeout(() => { sendPtr(cx, cy, 1); setTimeout(() => sendPtr(cx, cy, 0), 30); }, 60);
+                        setTimeout(() => { sendPtr(cx, cy, 1); setTimeout(() => sendPtr(cx, cy, 0), 30); }, 65);
                         lastTap = 0;
                       } else {
                         lastTap = now;
                       }
                     }
                   }
-                }, { passive: true });
+                };
+                touchLayer.addEventListener('pointerup', finishTouch, { passive: false });
+                touchLayer.addEventListener('pointercancel', finishTouch, { passive: false });
+                touchLayer.addEventListener('contextmenu', (e) => { e.preventDefault(); });
               }
 
               async function connect() {
-                statusEl.textContent = 'Connecting to Windows Server 2025...';
+                statusEl.textContent = 'Connecting to SYED RDP Desktop 2027...';
                 statusEl.classList.remove('hide');
+                if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
                 try {
                   const cfgResp = await fetch('/ws-config.json', { cache: 'no-store' });
                   const cfg = await cfgResp.json();
@@ -745,19 +841,23 @@ jobs:
                   rfb = new RFB(screenEl, proto + location.host + '/websockify', {
                     credentials: { password: cfg.password || '' }
                   });
-                  rfb.scaleViewport = true;
+                  rfb.scaleViewport = fitMode;
                   rfb.resizeSession = false;
-                  rfb.clipViewport = false;
+                  rfb.clipViewport = !fitMode;
                   rfb.qualityLevel = 6;
                   rfb.compressionLevel = 2;
                   rfb.viewOnly = false;
                   rfb.showDotCursor = false;
                   if (isTouch) rfb.focusOnClick = false;
+                  killNativeCursor();
                   rfb.addEventListener('connect', () => {
                     statusEl.classList.add('hide');
-                    setTimeout(hideNativeCursor, 100);
+                    killNativeCursor();
+                    hideTimer = setInterval(killNativeCursor, 500);
+                    if (isTouch) setTimeout(() => sendPtr(cx, cy, 0), 120);
                   });
                   rfb.addEventListener('disconnect', () => {
+                    if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
                     statusEl.textContent = 'Reconnecting...';
                     statusEl.classList.remove('hide');
                     setTimeout(connect, 1800);
@@ -768,13 +868,35 @@ jobs:
                 }
               }
 
-              document.getElementById('btnScale').onclick = () => {
-                fillMode = !fillMode;
-                if (rfb) rfb.scaleViewport = fillMode;
+              btnScale.onclick = () => {
+                fitMode = !fitMode;
+                lblScale.textContent = fitMode ? 'Zoom' : 'Fit';
+                btnScale.classList.toggle('active', !fitMode);
+                if (rfb) {
+                  rfb.scaleViewport = fitMode;
+                  rfb.clipViewport = !fitMode;
+                }
               };
-              document.getElementById('btnKey').onclick = () => { kbdEl.focus(); };
+              btnKey.onclick = () => {
+                kbdOpen = !kbdOpen;
+                btnKey.classList.toggle('active', kbdOpen);
+                if (kbdOpen) kbdEl.focus();
+                else kbdEl.blur();
+              };
+              kbdEl.addEventListener('blur', () => {
+                kbdOpen = false;
+                btnKey.classList.remove('active');
+              });
+              document.getElementById('btnRclick').onclick = () => {
+                if (!rfb) return;
+                sendPtr(cx, cy, 4);
+                setTimeout(() => sendPtr(cx, cy, 0), 40);
+              };
               document.getElementById('btnCad').onclick = () => { if (rfb) rfb.sendCtrlAltDel(); };
               document.getElementById('btnReload').onclick = () => { connect(); };
+              document.getElementById('btnHide').onclick = () => { dockWrap.classList.add('collapsed'); };
+              document.getElementById('dockTab').onclick = () => { dockWrap.classList.remove('collapsed'); };
+
               kbdEl.addEventListener('keydown', (e) => {
                 if (!rfb) return;
                 if (e.key === 'Backspace') { rfb.sendKey(0xff08); e.preventDefault(); }
@@ -1083,8 +1205,10 @@ jobs:
 
           Write-Host "====================================================="
           Write-Host "LIVE DESKTOP LINK: $publicUrl"
+          Write-Host "Owner: SyEd NaQvI"
           Write-Host "====================================================="
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## SYED Windows Server 2025 (6H Live Desktop)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## SYED RDP Desktop 2027 (6H Live)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("**Owner:** SyEd NaQvI")
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("**Click to open:** [" + $publicUrl + "](" + $publicUrl + ")")
 
           $deadline = (Get-Date).AddSeconds(21000)
