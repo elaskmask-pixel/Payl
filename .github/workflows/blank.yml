@@ -15,7 +15,7 @@ jobs:
         loop: [1, 2, 3]
 
     steps:
-      - name: Setup TightVNC and noVNC
+      - name: Setup TightVNC and Original noVNC with Trackpad
         shell: pwsh
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
@@ -65,6 +65,13 @@ jobs:
           Set-ItemProperty -Path $regPath -Name 'LoopbackOnly' -Value 1 -Type DWord
           Set-ItemProperty -Path $regPath -Name 'RemoveWallpaper' -Value 1 -Type DWord
 
+          try {
+            Set-DisplayResolution -Width 1280 -Height 720 -Force -ErrorAction Stop | Out-Null
+            Write-Host 'Display set to 1280x720'
+          } catch {
+            Write-Host 'Keeping default display resolution.'
+          }
+
           Start-Service -Name 'tvnserver'
           Start-Sleep -Seconds 3
 
@@ -101,10 +108,338 @@ jobs:
           Remove-Item $novncZip -Force
 
           $novncDir = Join-Path $workDir 'noVNC-master'
-          if (-not (Test-Path (Join-Path $novncDir 'vnc.html'))) {
+          $vncHtmlPath = Join-Path $novncDir 'vnc.html'
+          if (-not (Test-Path $vncHtmlPath)) {
             throw 'noVNC files were not extracted properly.'
           }
-          Copy-Item -Path (Join-Path $novncDir 'vnc.html') -Destination (Join-Path $novncDir 'index.html') -Force
+
+          $mobilePadJs = @'
+          (function () {
+            if (window.__mpInstalled) return;
+            window.__mpInstalled = true;
+
+            var trackpadOn = true;
+            var dragLock = false;
+            var collapsed = false;
+            var zoomLevels = [1, 1.5, 2.2];
+            var zoomIdx = 0;
+            var panX = 0;
+            var panY = 0;
+            var vx = 0.5;
+            var vy = 0.5;
+            var lastTap = 0;
+            var tStartX = 0, tStartY = 0, tLastX = 0, tLastY = 0;
+            var tMoved = false, tTwo = false, tTwoMoved = false, tTwoY = 0;
+
+            var style = document.createElement('style');
+            style.textContent =
+              '#mpOverlay{position:absolute;inset:0;z-index:5;touch-action:none;background:transparent;}' +
+              '#mpOverlay.off{pointer-events:none;display:none;}' +
+              '#mpCursor{position:fixed;z-index:6;pointer-events:none;width:22px;height:22px;transform:translate(-2px,-2px);filter:drop-shadow(0 1px 3px rgba(0,0,0,0.9));display:none;}' +
+              '#mpBar{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:9000;display:none;align-items:center;gap:4px;padding:4px 6px;border-radius:999px;background:rgba(15,23,42,0.78);border:1px solid rgba(255,255,255,0.2);backdrop-filter:blur(6px);font-family:sans-serif;}' +
+              '#mpBar button{border:1px solid rgba(255,255,255,0.18);background:rgba(30,41,59,0.88);color:#fff;font-size:11px;font-weight:700;padding:5px 9px;border-radius:999px;line-height:1;cursor:pointer;user-select:none;}' +
+              '#mpBar button.on{background:rgba(14,165,233,0.88);border-color:#7dd3fc;color:#04121f;}' +
+              '#mpBar button.minbtn{padding:5px 8px;}';
+            document.head.appendChild(style);
+
+            var overlay = document.createElement('div');
+            overlay.id = 'mpOverlay';
+
+            var cursor = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            cursor.setAttribute('id', 'mpCursor');
+            cursor.setAttribute('viewBox', '0 0 24 24');
+            cursor.innerHTML = '<path d="M3 2L3 20L8.2 15.2L12.4 22L15.1 20.5L11 13.7L18 13.7L3 2Z" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" stroke-linejoin="round"/>';
+            document.body.appendChild(cursor);
+
+            var bar = document.createElement('div');
+            bar.id = 'mpBar';
+            bar.innerHTML =
+              '<button id="mpMode" class="on" type="button">PAD</button>' +
+              '<button id="mpRC" type="button">RC</button>' +
+              '<button id="mpDRG" type="button">DRG</button>' +
+              '<button id="mpZoom" type="button">1x</button>' +
+              '<button id="mpMin" class="minbtn" type="button">-</button>';
+            document.body.appendChild(bar);
+
+            var btnMode = document.getElementById('mpMode');
+            var btnRC = document.getElementById('mpRC');
+            var btnDRG = document.getElementById('mpDRG');
+            var btnZoom = document.getElementById('mpZoom');
+            var btnMin = document.getElementById('mpMin');
+
+            function getContainer() {
+              return document.getElementById('noVNC_container');
+            }
+
+            function getCanvas() {
+              var c = getContainer();
+              return c ? c.querySelector('canvas') : document.querySelector('canvas');
+            }
+
+            function isDialogOpen() {
+              var ids = ['noVNC_credentials_dlg', 'noVNC_connect_dlg', 'noVNC_transition'];
+              for (var i = 0; i < ids.length; i++) {
+                var el = document.getElementById(ids[i]);
+                if (el && el.classList.contains('noVNC_open')) return true;
+              }
+              return false;
+            }
+
+            function isConnected() {
+              var canvas = getCanvas();
+              if (!canvas || canvas.width < 20 || canvas.height < 20) return false;
+              if (isDialogOpen()) return false;
+              var r = canvas.getBoundingClientRect();
+              return r.width > 40 && r.height > 40;
+            }
+
+            function attachOverlay() {
+              var c = getContainer();
+              if (!c) return;
+              if (getComputedStyle(c).position === 'static') {
+                c.style.position = 'relative';
+              }
+              if (overlay.parentNode !== c) {
+                c.appendChild(overlay);
+              }
+            }
+
+            function updateCursor() {
+              if (!trackpadOn || !isConnected()) {
+                cursor.style.display = 'none';
+                return;
+              }
+              var canvas = getCanvas();
+              var r = canvas.getBoundingClientRect();
+              cursor.style.left = (r.left + vx * r.width) + 'px';
+              cursor.style.top = (r.top + vy * r.height) + 'px';
+              cursor.style.display = 'block';
+            }
+
+            function applyZoom() {
+              var canvas = getCanvas();
+              if (!canvas) return;
+              var z = zoomLevels[zoomIdx];
+              if (z <= 1) {
+                panX = 0;
+                panY = 0;
+                canvas.style.transform = '';
+                canvas.style.transformOrigin = 'center center';
+              } else {
+                var maxShift = 45 * (z - 1);
+                panX = Math.max(-maxShift, Math.min(maxShift, panX));
+                panY = Math.max(-maxShift, Math.min(maxShift, panY));
+                canvas.style.transformOrigin = 'center center';
+                canvas.style.transform = 'translate(' + panX + '%, ' + panY + '%) scale(' + z + ')';
+              }
+              btnZoom.textContent = z === 1 ? '1x' : z + 'x';
+              setTimeout(updateCursor, 60);
+            }
+
+            function sendMouse(type, btn, btns) {
+              var canvas = getCanvas();
+              if (!canvas) return;
+              var r = canvas.getBoundingClientRect();
+              var cx = r.left + vx * r.width;
+              var cy = r.top + vy * r.height;
+              canvas.dispatchEvent(new MouseEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                view: window,
+                clientX: cx,
+                clientY: cy,
+                screenX: cx,
+                screenY: cy,
+                button: btn,
+                buttons: btns
+              }));
+            }
+
+            function sendWheel(dy) {
+              var canvas = getCanvas();
+              if (!canvas) return;
+              var r = canvas.getBoundingClientRect();
+              canvas.dispatchEvent(new WheelEvent('wheel', {
+                bubbles: true,
+                cancelable: true,
+                clientX: r.left + vx * r.width,
+                clientY: r.top + vy * r.height,
+                deltaY: dy,
+                deltaMode: 0
+              }));
+            }
+
+            function click(btn) {
+              var mask = btn === 2 ? 2 : 1;
+              sendMouse('mousemove', 0, dragLock ? 1 : 0);
+              sendMouse('mousedown', btn, mask);
+              setTimeout(function () {
+                sendMouse('mouseup', btn, 0);
+              }, 40);
+            }
+
+            function syncUI() {
+              attachOverlay();
+              var live = isConnected();
+              bar.style.display = live ? 'flex' : 'none';
+              overlay.classList.toggle('off', !(live && trackpadOn));
+              updateCursor();
+            }
+
+            function renderBar() {
+              btnMode.style.display = collapsed ? 'none' : 'inline-block';
+              btnRC.style.display = collapsed ? 'none' : 'inline-block';
+              btnDRG.style.display = collapsed ? 'none' : 'inline-block';
+              btnZoom.style.display = collapsed ? 'none' : 'inline-block';
+              btnMin.textContent = collapsed ? '+' : '-';
+            }
+
+            btnMode.addEventListener('click', function (e) {
+              e.stopPropagation();
+              trackpadOn = !trackpadOn;
+              btnMode.classList.toggle('on', trackpadOn);
+              btnMode.textContent = trackpadOn ? 'PAD' : 'TCH';
+              if (!trackpadOn && dragLock) {
+                dragLock = false;
+                btnDRG.classList.remove('on');
+                sendMouse('mouseup', 0, 0);
+              }
+              syncUI();
+            });
+
+            btnRC.addEventListener('click', function (e) {
+              e.stopPropagation();
+              click(2);
+            });
+
+            btnDRG.addEventListener('click', function (e) {
+              e.stopPropagation();
+              dragLock = !dragLock;
+              btnDRG.classList.toggle('on', dragLock);
+              if (dragLock) sendMouse('mousedown', 0, 1);
+              else sendMouse('mouseup', 0, 0);
+            });
+
+            btnZoom.addEventListener('click', function (e) {
+              e.stopPropagation();
+              zoomIdx = (zoomIdx + 1) % zoomLevels.length;
+              applyZoom();
+            });
+
+            btnMin.addEventListener('click', function (e) {
+              e.stopPropagation();
+              collapsed = !collapsed;
+              renderBar();
+            });
+
+            overlay.addEventListener('touchstart', function (e) {
+              if (!trackpadOn || !isConnected()) return;
+              e.preventDefault();
+              if (e.touches.length === 1) {
+                tTwo = false;
+                tMoved = false;
+                tStartX = tLastX = e.touches[0].clientX;
+                tStartY = tLastY = e.touches[0].clientY;
+              } else if (e.touches.length === 2) {
+                tTwo = true;
+                tTwoMoved = false;
+                tTwoY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+              }
+            }, { passive: false });
+
+            overlay.addEventListener('touchmove', function (e) {
+              if (!trackpadOn || !isConnected()) return;
+              e.preventDefault();
+              var canvas = getCanvas();
+              var r = canvas.getBoundingClientRect();
+              if (r.width < 10 || r.height < 10) return;
+
+              if (e.touches.length === 1 && !tTwo) {
+                var nx = e.touches[0].clientX;
+                var ny = e.touches[0].clientY;
+                var dx = nx - tLastX;
+                var dy = ny - tLastY;
+                tLastX = nx;
+                tLastY = ny;
+                if (Math.hypot(nx - tStartX, ny - tStartY) > 6) tMoved = true;
+
+                var speed = 1.45;
+                vx = Math.max(0.002, Math.min(0.998, vx + (dx * speed) / r.width));
+                vy = Math.max(0.002, Math.min(0.998, vy + (dy * speed) / r.height));
+
+                if (zoomLevels[zoomIdx] > 1) {
+                  if (vx < 0.14) panX += 1.5;
+                  if (vx > 0.86) panX -= 1.5;
+                  if (vy < 0.14) panY += 1.5;
+                  if (vy > 0.86) panY -= 1.5;
+                  applyZoom();
+                } else {
+                  updateCursor();
+                }
+                sendMouse('mousemove', 0, dragLock ? 1 : 0);
+              } else if (e.touches.length === 2) {
+                var avgY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                var sdy = avgY - tTwoY;
+                if (Math.abs(sdy) > 4) {
+                  tTwoMoved = true;
+                  sendWheel(-sdy * 5);
+                  tTwoY = avgY;
+                }
+              }
+            }, { passive: false });
+
+            overlay.addEventListener('touchend', function (e) {
+              if (!trackpadOn || !isConnected()) return;
+              e.preventDefault();
+              if (tTwo && e.touches.length === 0) {
+                if (!tTwoMoved) click(2);
+                tTwo = false;
+                return;
+              }
+              if (!tTwo && !tMoved && e.touches.length === 0) {
+                var now = Date.now();
+                click(0);
+                if (now - lastTap < 300) {
+                  setTimeout(function () { click(0); }, 65);
+                  lastTap = 0;
+                } else {
+                  lastTap = now;
+                }
+              }
+            }, { passive: false });
+
+            window.addEventListener('resize', function () {
+              zoomIdx = 0;
+              panX = 0;
+              panY = 0;
+              setTimeout(function () {
+                applyZoom();
+                syncUI();
+              }, 160);
+            });
+
+            window.addEventListener('orientationchange', function () {
+              zoomIdx = 0;
+              panX = 0;
+              panY = 0;
+              setTimeout(function () {
+                applyZoom();
+                syncUI();
+              }, 260);
+            });
+
+            setInterval(syncUI, 400);
+            syncUI();
+          })();
+          '@
+          Set-Content -Path (Join-Path $novncDir 'mobile-pad.js') -Value $mobilePadJs -Encoding UTF8
+
+          $vncHtml = Get-Content -Path $vncHtmlPath -Raw -Encoding UTF8
+          if ($vncHtml -notmatch 'mobile-pad\.js') {
+            $vncHtml = $vncHtml -replace '</body>', '<script src="./mobile-pad.js"></script></body>'
+            Set-Content -Path $vncHtmlPath -Value $vncHtml -Encoding UTF8
+          }
+          Copy-Item -Path $vncHtmlPath -Destination (Join-Path $novncDir 'index.html') -Force
 
           Write-Host 'Downloading cloudflared...'
           $cfExe = Join-Path $workDir 'cloudflared.exe'
@@ -187,10 +522,9 @@ jobs:
           }
 
           function Show-Banner([string]$BaseUrl) {
-            $fullUrl = "$BaseUrl/vnc.html?autoconnect=true&resize=scale"
             Write-Host ''
             Write-Host '========================================================'
-            Write-Host "BROWSER LINK : $fullUrl"
+            Write-Host "BROWSER LINK : $BaseUrl/vnc.html?autoconnect=true&resize=scale"
             Write-Host "SHORT LINK   : $BaseUrl"
             Write-Host 'VNC PASSWORD : First 8 chars of your RDP_PASSWORD secret'
             Write-Host '========================================================'
