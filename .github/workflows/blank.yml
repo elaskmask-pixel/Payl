@@ -75,41 +75,65 @@ jobs:
           New-Item -ItemType Directory -Force -Path $workDir, $cfgDir | Out-Null
 
           $exePath = Join-Path $workDir 'playit.exe'
-          $dlUrl = 'https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-windows-x86_64.exe'
+          $dlUrl = 'https://github.com/playit-cloud/playit-agent/releases/download/v0.15.26/playit-windows-x86_64-signed.exe'
           try {
             $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/playit-cloud/playit-agent/releases/latest' -Headers @{ 'User-Agent' = 'gh-action' }
-            $asset = $rel.assets | Where-Object { $_.name -match 'windows-x86_64.*\.exe$' } | Select-Object -First 1
+            Write-Host ('Available Windows assets: ' + (($rel.assets | Where-Object { $_.name -match 'win' } | ForEach-Object { $_.name }) -join ', '))
+            $asset = $rel.assets | Where-Object { $_.name -match '^playit-windows-x86_64.*\.exe$' -and $_.name -notmatch 'gui' } | Select-Object -First 1
+            if (-not $asset) {
+              $asset = $rel.assets | Where-Object { $_.name -match 'cli.*windows.*\.exe$|windows.*x86_64.*\.exe$' -and $_.name -notmatch 'gui' } | Select-Object -First 1
+            }
             if ($asset) { $dlUrl = $asset.browser_download_url }
           } catch {}
+
+          Write-Host "Downloading: $dlUrl"
           Invoke-WebRequest -Uri $dlUrl -OutFile $exePath -UseBasicParsing
-          Write-Host "Downloaded: $dlUrl"
+
+          $helpText = ''
+          try {
+            $helpText = (& $exePath --help 2>&1 | Out-String)
+          } catch {}
+          Write-Host "--- playit --help ---"
+          Write-Host $helpText
+          Write-Host "---------------------"
 
           $tomlPath = Join-Path $cfgDir 'playit.toml'
           $outLog = Join-Path $workDir 'playit-out.log'
           $errLog = Join-Path $workDir 'playit-err.log'
           Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
 
+          $argsList = @()
+          if ($helpText -match '--stdout') { $argsList += '--stdout' }
+
           if (-not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)) {
             Set-Content -Path $tomlPath -Value "secret = `"$($env:AGENT_SECRET)`"" -Encoding ASCII
             $env:SECRET_KEY = $env:AGENT_SECRET
-            $argsList = @('--stdout', '--secret', $env:AGENT_SECRET)
+            if ($helpText -match '--secret\b') {
+              $argsList += @('--secret', $env:AGENT_SECRET)
+            } elseif ($helpText -match '--secret_path') {
+              $argsList += @('--secret_path', $tomlPath)
+            } elseif ($helpText -match '--secret-path') {
+              $argsList += @('--secret-path', $tomlPath)
+            }
           } else {
-            $argsList = @('--stdout', '--secret_path', $tomlPath)
+            if ($helpText -match '--secret_path') {
+              $argsList += @('--secret_path', $tomlPath)
+            } elseif ($helpText -match '--secret-path') {
+              $argsList += @('--secret-path', $tomlPath)
+            }
           }
 
-          $proc = Start-Process -FilePath $exePath -ArgumentList $argsList -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
-          Start-Sleep -Seconds 3
-
-          if ($proc.HasExited) {
-            Write-Host 'Retrying without --secret_path flag...'
-            $argsList = if (-not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)) { @('--stdout', $env:AGENT_SECRET) } else { @('--stdout', 'setup') }
+          Write-Host ("Starting playit with args: " + ($argsList -join ' '))
+          if ($argsList.Count -gt 0) {
             $proc = Start-Process -FilePath $exePath -ArgumentList $argsList -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
+          } else {
+            $proc = Start-Process -FilePath $exePath -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
           }
 
-          Write-Host 'Playit started! Watching output...'
           $lastOutLen = 0
           $lastErrLen = 0
           $claimed = -not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)
+          $printedClaim = $false
 
           for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Seconds 2
@@ -127,10 +151,11 @@ jobs:
                     Write-Host "[ERR] $($clean.Substring($lastErrLen))"
                     $lastErrLen = $clean.Length
                   }
-                  if (-not $claimed -and $clean -match 'https://playit\.gg/claim/\S+') {
+                  if (-not $claimed -and -not $printedClaim -and $clean -match 'https://playit\.gg/claim/\S+') {
                     Write-Host '=== OPEN THIS LINK IN CHROME ==='
                     Write-Host $matches[0]
                     Write-Host '================================'
+                    $printedClaim = $true
                   }
                 }
               }
@@ -155,6 +180,7 @@ jobs:
 
           "PLAYIT_EXE=$exePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PLAYIT_TOML=$tomlPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PLAYIT_ARGS=$($argsList -join '|')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host 'Playit agent running! Username: mamoonkhanowner'
 
       - name: Keep Tunnel Alive (5 Hours)
@@ -166,14 +192,17 @@ jobs:
           $stopAt = (Get-Date).AddMinutes(300)
           $env:SECRET_KEY = $env:AGENT_SECRET
           $exe = $env:PLAYIT_EXE
-          $toml = $env:PLAYIT_TOML
+          $rArgs = if ($env:PLAYIT_ARGS) { $env:PLAYIT_ARGS -split '\|' } else { @() }
 
           while ((Get-Date) -lt $stopAt) {
             $running = Get-Process -Name 'playit' -ErrorAction SilentlyContinue
             if (-not $running -and (Test-Path $exe)) {
               Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Restarting Playit agent..."
-              $rArgs = if (-not [string]::IsNullOrWhiteSpace($env:AGENT_SECRET)) { @('--stdout', '--secret', $env:AGENT_SECRET) } else { @('--stdout', '--secret_path', $toml) }
-              Start-Process -FilePath $exe -ArgumentList $rArgs -WindowStyle Hidden | Out-Null
+              if ($rArgs.Count -gt 0) {
+                Start-Process -FilePath $exe -ArgumentList $rArgs -WindowStyle Hidden | Out-Null
+              } else {
+                Start-Process -FilePath $exe -WindowStyle Hidden | Out-Null
+              }
             }
             $minsLeft = [math]::Max(0, [math]::Floor(($stopAt - (Get-Date)).TotalMinutes))
             Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Loop active | ~${minsLeft} min left"
