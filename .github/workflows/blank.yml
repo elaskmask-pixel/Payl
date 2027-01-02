@@ -2,9 +2,9 @@
 # Owner: SyEd NaQvI
 #
 # Permanent Link (optional GitHub Repo Secrets - zero link changes across runs):
-#   Option A (Cloudflare Named Tunnel): CLOUDFLARE_TUNNEL_TOKEN + PUBLIC_URL
-#   Option B (ngrok Static Free Domain): NGROK_AUTHTOKEN + NGROK_DOMAIN
-#   Default (no secrets needed): free trycloudflare.com quick tunnel
+#   Option A (ngrok Static Free Domain): NGROK_AUTHTOKEN + NGROK_DOMAIN
+#   Option B (Cloudflare Named Tunnel): CLOUDFLARE_TUNNEL_TOKEN + PUBLIC_URL
+#   Default (no secrets needed): free trycloudflare.com quick tunnel (auto DNS/200 verified)
 
 name: SYED Windows Server 2025 (6H Direct Link)
 
@@ -1159,7 +1159,7 @@ jobs:
 
           # Threaded RAM-cached HTTP + WebSocket bridge (plain uncompressed viewer.html, gzip+ETag for assets, 12s WS ping)
           $bridgePy = @'
-          import base64, gzip, hashlib, json, mimetypes, os, select, socket, socketserver, struct, sys, threading, time, traceback
+          import base64, gzip, hashlib, json, mimetypes, os, socket, socketserver, struct, sys, threading, time, traceback
 
           HOST = "127.0.0.1"
           PORT = 6080
@@ -1233,15 +1233,6 @@ jobs:
               if n < 65536:
                   return struct.pack("!BBH", b0, 126, n) + payload
               return struct.pack("!BBQ", b0, 127, n) + payload
-
-          def recv_exact(sock, n):
-              buf = bytearray()
-              while len(buf) < n:
-                  chunk = sock.recv(n - len(buf))
-                  if not chunk:
-                      return None
-                  buf.extend(chunk)
-              return bytes(buf)
 
           def unmask(data, mask):
               if not data:
@@ -1466,18 +1457,29 @@ jobs:
           '@
           Set-Content -Path (Join-Path $workDir 'win-ws-bridge.py') -Value $bridgePy -Encoding UTF8
 
+      - name: Start Tunnel & Keep Live (6 Hours)
+        shell: pwsh
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          CF_PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $workDir = 'C:\syed-rdp'
+          $py = (Get-Command python -ErrorAction SilentlyContinue).Source
+          if (-not $py) { throw 'Python not found on runner.' }
+
           $probePy = @'
-          import base64, gzip, hashlib, json, socket, ssl, sys, time, urllib.parse, urllib.request
+          import base64, gzip, json, socket, ssl, sys, time, urllib.parse, urllib.request
 
           host = sys.argv[1].strip()
           is_local = host in ("127.0.0.1", "localhost")
+          strict_dns = len(sys.argv) > 2 and sys.argv[2] == "--strict-dns"
           t0 = time.time()
 
-          def resolve_ip(hostname):
-              if is_local:
-                  return "127.0.0.1"
-              target = "trycloudflare.com" if hostname.lower().endswith(".trycloudflare.com") else hostname
-              q = urllib.parse.quote(target)
+          def doh_lookup(name):
+              q = urllib.parse.quote(name)
               for url in (
                   f"https://1.1.1.1/dns-query?name={q}&type=A",
                   f"https://dns.google/resolve?name={q}&type=A",
@@ -1486,16 +1488,33 @@ jobs:
                       req = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "syed-probe/1.0"})
                       with urllib.request.urlopen(req, timeout=3.0) as r:
                           d = json.loads(r.read().decode("utf-8", errors="ignore"))
-                      for a in d.get("Answer") or []:
-                          if a.get("type") == 1 and a.get("data"):
-                              return str(a["data"]).strip()
+                      if d.get("Status") == 0:
+                          for a in d.get("Answer") or []:
+                              if a.get("type") == 1 and a.get("data"):
+                                  return str(a["data"]).strip()
                   except Exception:
                       pass
-              return socket.gethostbyname(hostname)
+              return ""
 
-          def http_get(sock, host_hdr, path, accept_gzip=False):
-              enc = "Accept-Encoding: gzip\r\n" if accept_gzip else "Accept-Encoding: identity\r\n"
-              sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\n{enc}Connection: close\r\n\r\n".encode("latin1"))
+          def resolve_ip(hostname):
+              if is_local:
+                  return "127.0.0.1"
+              ip = doh_lookup(hostname)
+              if ip:
+                  return ip
+              try:
+                  return socket.gethostbyname(hostname)
+              except Exception:
+                  if strict_dns:
+                      raise RuntimeError("DNS not ready yet for " + hostname)
+              if hostname.lower().endswith(".trycloudflare.com"):
+                  ip = doh_lookup("trycloudflare.com")
+                  if ip:
+                      return ip
+              raise RuntimeError("DNS lookup failed for " + hostname)
+
+          def http_get(sock, host_hdr, path):
+              sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {host_hdr}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n".encode("latin1"))
               data = bytearray()
               while True:
                   chunk = sock.recv(16384)
@@ -1565,20 +1584,8 @@ jobs:
               print(f"FAIL {host}: {e}")
               sys.exit(1)
           '@
-          Set-Content -Path (Join-Path $workDir 'probe_tunnel.py') -Value $probePy -Encoding UTF8
-
-      - name: Start Tunnel & Keep Live (6 Hours)
-        shell: pwsh
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
-          CF_PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $workDir = 'C:\syed-rdp'
-          $py = (Get-Command python -ErrorAction SilentlyContinue).Source
-          if (-not $py) { throw 'Python not found on runner.' }
+          $probePath = Join-Path $workDir 'probe_tunnel.py'
+          Set-Content -Path $probePath -Value $probePy -Encoding UTF8
 
           $bridgeLog = Join-Path $workDir 'bridge.log'
           $bridgePidFile = Join-Path $workDir 'bridge.pid'
@@ -1602,7 +1609,7 @@ jobs:
           $localOk = $false
           for ($i = 0; $i -lt 15; $i++) {
             Start-Sleep -Seconds 1
-            $out = & $py (Join-Path $workDir 'probe_tunnel.py') '127.0.0.1' 2>&1
+            $out = & $py $probePath '127.0.0.1' 2>&1
             if ($LASTEXITCODE -eq 0) {
               Write-Host "Local bridge verified: $out"
               $localOk = $true
@@ -1614,6 +1621,19 @@ jobs:
             throw 'Local bridge failed verification on 127.0.0.1:6080.'
           }
 
+          function Wait-TunnelLive([string]$tHost, [int]$maxTries) {
+            for ($k = 1; $k -le $maxTries; $k++) {
+              $pOut = & $py $probePath $tHost '--strict-dns' 2>&1
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Tunnel VERIFIED live (try $k/$maxTries): $pOut"
+                return $true
+              }
+              Write-Host "Waiting for DNS/edge (try $k/$maxTries): $pOut"
+              Start-Sleep -Seconds 3
+            }
+            return $false
+          }
+
           $cfToken = if ($env:CF_TOKEN) { $env:CF_TOKEN.Trim() } else { '' }
           $cfPub = if ($env:CF_PUBLIC_URL) { $env:CF_PUBLIC_URL.Trim().TrimEnd('/') } else { '' }
           $ngToken = if ($env:NGROK_AUTHTOKEN) { $env:NGROK_AUTHTOKEN.Trim() } else { '' }
@@ -1622,24 +1642,9 @@ jobs:
           $liveUrl = ''
           $tunnelHost = ''
           $mode = 'quick'
+          $verified = $false
 
-          if ($cfToken) {
-            $mode = 'cf-named'
-            Write-Output "::add-mask::$cfToken"
-            $cfExe = Join-Path $workDir 'cloudflared.exe'
-            if (-not (Test-Path $cfExe)) {
-              Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cfExe -UseBasicParsing -TimeoutSec 60
-            }
-            Stop-PidFile $cfPidFile
-            $cfOut = Join-Path $workDir 'cf.log'
-            $cfErr = Join-Path $workDir 'cf.err.log'
-            $cp = Start-Process -FilePath $cfExe -ArgumentList @('tunnel','--no-autoupdate','--edge-ip-version','4','--protocol','http2','run','--token',$cfToken) -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr -WindowStyle Hidden -PassThru
-            Set-Content -Path $cfPidFile -Value $cp.Id -NoNewline -Encoding ASCII
-            if ($cfPub) {
-              $liveUrl = if ($cfPub -match '^https?://') { $cfPub } else { "https://$cfPub" }
-              $tunnelHost = ([Uri]$liveUrl).Host
-            }
-          } elseif ($ngToken -and $ngDom) {
+          if ($ngToken -and $ngDom) {
             $mode = 'ngrok'
             Write-Output "::add-mask::$ngToken"
             $ngExe = Join-Path $workDir 'ngrok.exe'
@@ -1654,39 +1659,59 @@ jobs:
             Set-Content -Path $ngrokPidFile -Value $np.Id -NoNewline -Encoding ASCII
             $liveUrl = "https://$ngDom"
             $tunnelHost = $ngDom
-          } else {
+            $verified = Wait-TunnelLive $tunnelHost 15
+          } elseif ($cfToken) {
+            $mode = 'cf-named'
+            Write-Output "::add-mask::$cfToken"
             $cfExe = Join-Path $workDir 'cloudflared.exe'
             if (-not (Test-Path $cfExe)) {
               Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cfExe -UseBasicParsing -TimeoutSec 60
             }
             Stop-PidFile $cfPidFile
+            $cp = Start-Process -FilePath $cfExe -ArgumentList @('tunnel','--no-autoupdate','--edge-ip-version','4','--protocol','http2','run','--token',$cfToken) -RedirectStandardOutput (Join-Path $workDir 'cf.log') -RedirectStandardError (Join-Path $workDir 'cf.err.log') -WindowStyle Hidden -PassThru
+            Set-Content -Path $cfPidFile -Value $cp.Id -NoNewline -Encoding ASCII
+            if ($cfPub) {
+              $liveUrl = if ($cfPub -match '^https?://') { $cfPub } else { "https://$cfPub" }
+              $tunnelHost = ([Uri]$liveUrl).Host
+              $verified = Wait-TunnelLive $tunnelHost 15
+            }
+          } else {
+            $cfExe = Join-Path $workDir 'cloudflared.exe'
+            if (-not (Test-Path $cfExe)) {
+              Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cfExe -UseBasicParsing -TimeoutSec 60
+            }
             $cfOut = Join-Path $workDir 'cf.log'
             $cfErr = Join-Path $workDir 'cf.err.log'
-            Remove-Item $cfOut,$cfErr -Force -ErrorAction SilentlyContinue
-            $cp = Start-Process -FilePath $cfExe -ArgumentList @('tunnel','--no-autoupdate','--edge-ip-version','4','--protocol','http2','--url','http://127.0.0.1:6080') -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr -WindowStyle Hidden -PassThru
-            Set-Content -Path $cfPidFile -Value $cp.Id -NoNewline -Encoding ASCII
-            for ($i = 0; $i -lt 45; $i++) {
-              Start-Sleep -Seconds 1
-              $txt = (Get-Content $cfOut -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $cfErr -Raw -ErrorAction SilentlyContinue)
-              if ($txt -match 'https://([a-z0-9-]{6,}\.trycloudflare\.com)') {
-                $tunnelHost = $Matches[1]
-                $liveUrl = "https://$tunnelHost"
-                if ($txt -match 'Registered tunnel connection') {
-                  Write-Host "Tunnel created (registered=true): $tunnelHost"
-                  break
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Stop-PidFile $cfPidFile
+              Remove-Item $cfOut,$cfErr -Force -ErrorAction SilentlyContinue
+              Write-Host "Starting quick tunnel (attempt $attempt/3)..."
+              $cp = Start-Process -FilePath $cfExe -ArgumentList @('tunnel','--no-autoupdate','--edge-ip-version','4','--protocol','http2','--url','http://127.0.0.1:6080') -RedirectStandardOutput $cfOut -RedirectStandardError $cfErr -WindowStyle Hidden -PassThru
+              Set-Content -Path $cfPidFile -Value $cp.Id -NoNewline -Encoding ASCII
+              $candHost = ''
+              for ($i = 0; $i -lt 35; $i++) {
+                Start-Sleep -Seconds 1
+                $txt = (Get-Content $cfOut -Raw -ErrorAction SilentlyContinue) + "`n" + (Get-Content $cfErr -Raw -ErrorAction SilentlyContinue)
+                if ($txt -match 'https://([a-z0-9-]{6,}\.trycloudflare\.com)') {
+                  $candHost = $Matches[1]
+                  if ($txt -match 'Registered tunnel connection') {
+                    Write-Host "Tunnel registered (attempt $attempt): $candHost"
+                    break
+                  }
                 }
               }
+              if ($candHost) {
+                if (Wait-TunnelLive $candHost 12) {
+                  $tunnelHost = $candHost
+                  $liveUrl = "https://$tunnelHost"
+                  $verified = $true
+                  break
+                }
+                Write-Host "Tunnel $candHost did not pass live DNS/200 check; retrying with fresh tunnel..."
+              }
             }
-            if (-not $liveUrl) { throw 'Failed to obtain trycloudflare.com URL.' }
-          }
-
-          if ($tunnelHost) {
-            Start-Sleep -Seconds 2
-            $pOut = & $py (Join-Path $workDir 'probe_tunnel.py') $tunnelHost 2>&1
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host "Public warm-up OK: $pOut"
-            } else {
-              Write-Host "Public warm-up pending (edge propagating): $pOut"
+            if (-not $verified) {
+              throw 'Cloudflare quick tunnel failed live DNS/200 check after 3 attempts. Add free NGROK_AUTHTOKEN + NGROK_DOMAIN secrets for a permanent working link.'
             }
           }
 
