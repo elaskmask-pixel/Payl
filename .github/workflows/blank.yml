@@ -571,7 +571,7 @@ jobs:
           Write-Output "::add-mask::$vncSecret"
           Set-Content -Path (Join-Path $workDir 'vnc-secret.txt') -Value $vncSecret -NoNewline -Encoding ASCII
 
-          # Install & tune TightVNC Server
+          # Install & tune TightVNC Server (reconnect-safe, shared sessions, no idle kick)
           choco install tightvnc -y --no-progress | Out-Host
           Stop-Service -Name 'tvnserver' -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
@@ -584,28 +584,32 @@ jobs:
           $encPwd = $des.CreateEncryptor().TransformFinalBlock($plain, 0, 8)
           $des.Dispose()
 
-          $reg = 'HKLM:\SOFTWARE\TightVNC\Server'
-          if (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }
-          Set-ItemProperty -Path $reg -Name 'Password' -Value $encPwd -Type Binary
-          Set-ItemProperty -Path $reg -Name 'ControlPassword' -Value $encPwd -Type Binary
-          Set-ItemProperty -Path $reg -Name 'UseVncAuthentication' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'UseControlAuthentication' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'AcceptRfbConnections' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'AllowLoopback' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'LoopbackOnly' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'RfbPort' -Value 5900 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'AlwaysShared' -Value 1 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'NeverShared' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'DisconnectClients' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'RemoveWallpaper' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'RemovePattern' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'RemoveAero' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'PollingInterval' -Value 33 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'UseMirrorDriver' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'UseD3D' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'GrabTransparentWindows' -Value 0 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'VideoRecognitionInterval' -Value 250 -Type DWord
-          Set-ItemProperty -Path $reg -Name 'DisconnectAction' -Value 0 -Type DWord
+          foreach ($reg in @('HKLM:\SOFTWARE\TightVNC\Server', 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server')) {
+            if ($reg -like '*WOW6432Node*' -and -not (Test-Path $reg)) { continue }
+            if (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }
+            Set-ItemProperty -Path $reg -Name 'Password' -Value $encPwd -Type Binary -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'ControlPassword' -Value $encPwd -Type Binary -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'UseVncAuthentication' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'UseControlAuthentication' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'AcceptRfbConnections' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'AllowLoopback' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'LoopbackOnly' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'RfbPort' -Value 5900 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'AlwaysShared' -Value 1 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'NeverShared' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'DisconnectClients' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'DisconnectAction' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'IdleTimeout' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'QueryTimeout' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'RemoveWallpaper' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'RemovePattern' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'RemoveAero' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'PollingInterval' -Value 33 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'UseMirrorDriver' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'UseD3D' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'GrabTransparentWindows' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path $reg -Name 'VideoRecognitionInterval' -Value 250 -Type DWord -ErrorAction SilentlyContinue
+          }
           Start-Service -Name 'tvnserver'
           Start-Sleep -Seconds 3
           Get-Process -Name 'tvnserver' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::High } catch {} }
@@ -621,7 +625,7 @@ jobs:
           Copy-Item -Path (Join-Path $novncRoot.FullName 'core') -Destination (Join-Path $novncDst 'core') -Recurse -Force
           Copy-Item -Path (Join-Path $novncRoot.FullName 'vendor') -Destination (Join-Path $novncDst 'vendor') -Recurse -Force
 
-          # Full-screen viewer: single smooth small arrow on touch + collapsible flush-right dock
+          # Full-screen viewer: reconnect-safe, single smooth 16px arrow, collapsible right dock
           $viewerHtml = @'
           <!doctype html>
           <html lang="en">
@@ -713,6 +717,11 @@ jobs:
               if (isTouch) document.body.classList.add('touch-mode');
 
               let rfb = null;
+              let connected = false;
+              let connecting = false;
+              let reconnectTimer = null;
+              let connectSeq = 0;
+              let cachedPwd = '';
               let fitMode = true;
               let kbdOpen = false;
               let cx = window.innerWidth / 2;
@@ -720,6 +729,26 @@ jobs:
               let activeId = null;
               let startX = 0, startY = 0, lastX = 0, lastY = 0, moved = false, downTime = 0, lastTap = 0;
               let hideTimer = null;
+
+              function scheduleReconnect(delayMs) {
+                if (reconnectTimer) clearTimeout(reconnectTimer);
+                reconnectTimer = setTimeout(() => {
+                  reconnectTimer = null;
+                  if (!connected && !connecting) connect(false);
+                }, delayMs);
+              }
+
+              function teardownRfb() {
+                connected = false;
+                if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
+                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                const old = rfb;
+                rfb = null;
+                if (old) {
+                  try { old.disconnect(); } catch {}
+                }
+                screenEl.innerHTML = '';
+              }
 
               function killNativeCursor() {
                 if (!isTouch || !rfb) return;
@@ -828,45 +857,110 @@ jobs:
                 touchLayer.addEventListener('contextmenu', (e) => { e.preventDefault(); });
               }
 
-              async function connect() {
+              async function fetchPassword() {
+                const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const t = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+                try {
+                  const resp = await fetch('/ws-config.json?t=' + Date.now(), {
+                    cache: 'no-store',
+                    signal: ctrl ? ctrl.signal : undefined
+                  });
+                  if (!resp.ok) throw new Error('cfg HTTP ' + resp.status);
+                  const cfg = await resp.json();
+                  if (cfg && cfg.password) cachedPwd = cfg.password;
+                } finally {
+                  if (t) clearTimeout(t);
+                }
+                return cachedPwd;
+              }
+
+              async function connect(forceFresh) {
+                if (connecting && !forceFresh) return;
+                connecting = true;
+                const mySeq = ++connectSeq;
                 statusEl.textContent = 'Connecting to SYED RDP Desktop 2027...';
                 statusEl.classList.remove('hide');
-                if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
+                teardownRfb();
+
                 try {
-                  const cfgResp = await fetch('/ws-config.json', { cache: 'no-store' });
-                  const cfg = await cfgResp.json();
+                  let pwd = cachedPwd;
+                  if (!pwd || forceFresh) {
+                    pwd = await fetchPassword();
+                  } else {
+                    fetchPassword().catch(() => {});
+                  }
+                  if (mySeq !== connectSeq) return;
                   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-                  if (rfb) { try { rfb.disconnect(); } catch {} rfb = null; }
-                  screenEl.innerHTML = '';
-                  rfb = new RFB(screenEl, proto + location.host + '/websockify', {
-                    credentials: { password: cfg.password || '' }
+                  const instance = new RFB(screenEl, proto + location.host + '/websockify', {
+                    credentials: { password: pwd || '' }
                   });
-                  rfb.scaleViewport = fitMode;
-                  rfb.resizeSession = false;
-                  rfb.clipViewport = !fitMode;
-                  rfb.qualityLevel = 6;
-                  rfb.compressionLevel = 2;
-                  rfb.viewOnly = false;
-                  rfb.showDotCursor = false;
-                  if (isTouch) rfb.focusOnClick = false;
+                  rfb = instance;
+                  instance.scaleViewport = fitMode;
+                  instance.resizeSession = false;
+                  instance.clipViewport = !fitMode;
+                  instance.qualityLevel = 6;
+                  instance.compressionLevel = 2;
+                  instance.viewOnly = false;
+                  instance.showDotCursor = false;
+                  if (isTouch) instance.focusOnClick = false;
                   killNativeCursor();
-                  rfb.addEventListener('connect', () => {
+
+                  instance.addEventListener('connect', () => {
+                    if (mySeq !== connectSeq || rfb !== instance) return;
+                    connected = true;
+                    connecting = false;
                     statusEl.classList.add('hide');
                     killNativeCursor();
+                    if (hideTimer) clearInterval(hideTimer);
                     hideTimer = setInterval(killNativeCursor, 500);
                     if (isTouch) setTimeout(() => sendPtr(cx, cy, 0), 120);
                   });
-                  rfb.addEventListener('disconnect', () => {
+
+                  instance.addEventListener('securityfailure', () => {
+                    if (mySeq !== connectSeq || rfb !== instance) return;
+                    cachedPwd = '';
+                    connected = false;
+                    connecting = false;
+                    scheduleReconnect(1200);
+                  });
+
+                  instance.addEventListener('disconnect', () => {
+                    if (mySeq !== connectSeq || rfb !== instance) return;
+                    connected = false;
+                    connecting = false;
                     if (hideTimer) { clearInterval(hideTimer); hideTimer = null; }
                     statusEl.textContent = 'Reconnecting...';
                     statusEl.classList.remove('hide');
-                    setTimeout(connect, 1800);
+                    scheduleReconnect(1500);
                   });
+
+                  setTimeout(() => {
+                    if (mySeq === connectSeq && connecting && !connected) {
+                      connecting = false;
+                      scheduleReconnect(800);
+                    }
+                  }, 12000);
                 } catch (err) {
-                  statusEl.textContent = 'Retrying connection...';
-                  setTimeout(connect, 2000);
+                  if (mySeq !== connectSeq) return;
+                  connecting = false;
+                  statusEl.textContent = 'Reconnecting...';
+                  scheduleReconnect(1500);
                 }
               }
+
+              document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && !connected && !connecting) {
+                  connect(false);
+                }
+              });
+              window.addEventListener('pageshow', (e) => {
+                if (e.persisted || (!connected && !connecting)) {
+                  connect(false);
+                }
+              });
+              window.addEventListener('pagehide', () => {
+                teardownRfb();
+              });
 
               btnScale.onclick = () => {
                 fitMode = !fitMode;
@@ -893,7 +987,7 @@ jobs:
                 setTimeout(() => sendPtr(cx, cy, 0), 40);
               };
               document.getElementById('btnCad').onclick = () => { if (rfb) rfb.sendCtrlAltDel(); };
-              document.getElementById('btnReload').onclick = () => { connect(); };
+              document.getElementById('btnReload').onclick = () => { connect(true); };
               document.getElementById('btnHide').onclick = () => { dockWrap.classList.add('collapsed'); };
               document.getElementById('dockTab').onclick = () => { dockWrap.classList.remove('collapsed'); };
 
@@ -908,14 +1002,14 @@ jobs:
                 kbdEl.value = '';
               });
 
-              connect();
+              connect(true);
             </script>
           </body>
           </html>
           '@
           Set-Content -Path (Join-Path $viewerDir 'index.html') -Value $viewerHtml -Encoding UTF8
 
-          # Python HTTP + WebSocket bridge serving /, /ws-config.json, /novnc/*, and WS -> 127.0.0.1:5900
+          # Fast, reconnect-safe Python HTTP + WebSocket bridge (caches /novnc/*, clean TCP FIN, /healthz)
           $bridgePy = @'
           import asyncio, base64, hashlib, json, mimetypes, os, socket, struct, sys, traceback
 
@@ -967,6 +1061,16 @@ jobs:
               except Exception:
                   pass
 
+          async def safe_close(w: asyncio.StreamWriter):
+              if w is None:
+                  return
+              try:
+                  if not w.is_closing():
+                      w.close()
+                  await asyncio.wait_for(w.wait_closed(), timeout=2.0)
+              except Exception:
+                  pass
+
           async def read_ws(r: asyncio.StreamReader):
               h = await r.readexactly(2)
               op = h[0] & 0x0F
@@ -984,19 +1088,19 @@ jobs:
                   p = unmask_bytes(p, m)
               return op, p
 
-          async def send_http(w: asyncio.StreamWriter, status: str, ctype: str, body: bytes):
+          async def send_http(w: asyncio.StreamWriter, method: str, status: str, ctype: str, body: bytes, cache: str = "no-store"):
               hdr = (
                   f"HTTP/1.1 {status}\r\n"
                   f"Content-Type: {ctype}\r\n"
                   f"Content-Length: {len(body)}\r\n"
-                  "Cache-Control: no-store\r\n"
+                  f"Cache-Control: {cache}\r\n"
                   "Connection: close\r\n\r\n"
               ).encode("ascii")
-              w.write(hdr + body)
-              await w.drain()
+              w.write(hdr if method == "HEAD" else (hdr + body))
+              await asyncio.wait_for(w.drain(), timeout=15.0)
 
           async def bridge_vnc(ws_r: asyncio.StreamReader, ws_w: asyncio.StreamWriter):
-              vnc_r, vnc_w = await asyncio.wait_for(asyncio.open_connection(VNC_HOST, VNC_PORT, limit=4 * 1024 * 1024), timeout=5.0)
+              vnc_r, vnc_w = await asyncio.wait_for(asyncio.open_connection(VNC_HOST, VNC_PORT, limit=4 * 1024 * 1024), timeout=6.0)
               set_nodelay(vnc_w)
               vnc_writers.add(ws_w)
 
@@ -1007,7 +1111,7 @@ jobs:
                           break
                       ws_w.write(make_ws_frame(0x2, chunk))
                       if ws_w.transport.get_write_buffer_size() > 262144:
-                          await asyncio.wait_for(ws_w.drain(), timeout=60.0)
+                          await asyncio.wait_for(ws_w.drain(), timeout=30.0)
 
               async def w2t():
                   while True:
@@ -1015,6 +1119,7 @@ jobs:
                       if op == 0x8:
                           if not ws_w.is_closing():
                               ws_w.write(b"\x88\x00")
+                              await asyncio.wait_for(ws_w.drain(), timeout=5.0)
                           break
                       if op == 0x9:
                           if not ws_w.is_closing():
@@ -1025,21 +1130,23 @@ jobs:
                       if op in (0x0, 0x1, 0x2) and payload:
                           vnc_w.write(payload)
                           if vnc_w.transport.get_write_buffer_size() > 65536:
-                              await asyncio.wait_for(vnc_w.drain(), timeout=60.0)
+                              await asyncio.wait_for(vnc_w.drain(), timeout=30.0)
 
               t1 = asyncio.create_task(t2w())
               t2 = asyncio.create_task(w2t())
               try:
-                  _, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                  done, pending = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+                  for d in done:
+                      try:
+                          d.result()
+                      except Exception:
+                          pass
                   for p in pending:
                       p.cancel()
                   await asyncio.gather(*pending, return_exceptions=True)
               finally:
                   vnc_writers.discard(ws_w)
-                  try:
-                      vnc_w.close()
-                  except Exception:
-                      pass
+                  await safe_close(vnc_w)
 
           async def handle_client(r: asyncio.StreamReader, w: asyncio.StreamWriter):
               set_nodelay(w)
@@ -1047,6 +1154,7 @@ jobs:
                   hb = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), timeout=10)
                   lines = hb.decode("latin1", errors="ignore").split("\r\n")
                   parts = (lines[0] if lines else "").split(" ")
+                  method = parts[0].upper() if len(parts) >= 1 else "GET"
                   path = parts[1].split("?", 1)[0] if len(parts) >= 2 else "/"
                   hdrs = {}
                   for ln in lines[1:]:
@@ -1067,13 +1175,21 @@ jobs:
                           f"{ph}\r\n"
                       ).encode("ascii")
                       w.write(resp)
-                      await w.drain()
+                      await asyncio.wait_for(w.drain(), timeout=10.0)
                       await bridge_vnc(r, w)
+                      return
+
+                  if path == "/healthz":
+                      await send_http(w, method, "200 OK", "text/plain", b"ok", "no-store")
+                      return
+
+                  if path == "/favicon.ico":
+                      await send_http(w, method, "204 No Content", "image/x-icon", b"", "public, max-age=86400")
                       return
 
                   if path in ("/", "/index.html"):
                       with open(os.path.join(VIEWER_DIR, "index.html"), "rb") as f:
-                          await send_http(w, "200 OK", "text/html; charset=utf-8", f.read())
+                          await send_http(w, method, "200 OK", "text/html; charset=utf-8", f.read(), "no-store")
                       return
 
                   if path == "/ws-config.json":
@@ -1083,7 +1199,7 @@ jobs:
                               pwd = f.read().strip()
                       except Exception:
                           pass
-                      await send_http(w, "200 OK", "application/json", json.dumps({"password": pwd}).encode("utf-8"))
+                      await send_http(w, method, "200 OK", "application/json", json.dumps({"password": pwd}).encode("utf-8"), "no-store")
                       return
 
                   if path.startswith("/novnc/"):
@@ -1093,31 +1209,30 @@ jobs:
                       if target.startswith(novnc_root + os.sep) and os.path.isfile(target):
                           ctype = "application/javascript; charset=utf-8" if target.endswith(".js") else (mimetypes.guess_type(target)[0] or "application/octet-stream")
                           with open(target, "rb") as f:
-                              await send_http(w, "200 OK", ctype, f.read())
+                              await send_http(w, method, "200 OK", ctype, f.read(), "public, max-age=86400")
                           return
 
-                  await send_http(w, "404 Not Found", "text/plain", b"not found")
+                  await send_http(w, method, "404 Not Found", "text/plain", b"not found", "no-store")
               except Exception:
                   pass
               finally:
                   vnc_writers.discard(w)
-                  try:
-                      w.close()
-                  except Exception:
-                      pass
+                  await safe_close(w)
 
           async def heartbeat():
               while True:
                   await asyncio.sleep(20)
                   for w in list(vnc_writers):
                       try:
-                          if not w.is_closing() and w.transport.get_write_buffer_size() < 65536:
+                          if w.is_closing():
+                              vnc_writers.discard(w)
+                          elif w.transport.get_write_buffer_size() < 65536:
                               w.write(b"\x89\x00")
                       except Exception:
                           vnc_writers.discard(w)
 
           async def main():
-              srv = await asyncio.start_server(handle_client, HOST, PORT, reuse_address=False, limit=4 * 1024 * 1024)
+              srv = await asyncio.start_server(handle_client, HOST, PORT, reuse_address=True, backlog=128, limit=4 * 1024 * 1024)
               asyncio.create_task(heartbeat())
               async with srv:
                   await srv.serve_forever()
@@ -1170,6 +1285,15 @@ jobs:
             return $null
           }
 
+          function Test-HealthUrl([string]$Url, [int]$TimeoutSec) {
+            try {
+              $resp = Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec $TimeoutSec -ErrorAction Stop
+              return ($resp.StatusCode -eq 200)
+            } catch {
+              return $false
+            }
+          }
+
           function Close-Popups {
             try {
               Get-Process -Name 'SystemPropertiesPerformance','SystemPropertiesAdvanced','SystemPropertiesComputerName' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -1184,21 +1308,41 @@ jobs:
             } catch {}
           }
 
-          Close-Popups
-          $bridgePid = Start-Hidden ('"' + $pyExe + '" -u "' + $bridgePy + '"')
-          Start-Sleep -Seconds 2
-          Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-          $cfPid = Start-Hidden ('"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"')
-
-          $publicUrl = ''
-          for ($i = 0; $i -lt 60; $i++) {
-            $txt = Read-SharedText $cfLog
-            if ($txt -match '(https://[a-z0-9-]+\.trycloudflare\.com)') {
-              $publicUrl = $Matches[1] + '/'
-              break
+          function Start-Bridge {
+            Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*win-ws-bridge.py*' } | ForEach-Object {
+              Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
             }
+            Start-Sleep -Milliseconds 400
+            return Start-Hidden ('"' + $pyExe + '" -u "' + $bridgePy + '"')
+          }
+
+          function Start-Tunnel {
+            Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 500
+            Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+            $pidOut = Start-Hidden ('"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"')
+            $urlOut = ''
+            for ($i = 0; $i -lt 60; $i++) {
+              $txt = Read-SharedText $cfLog
+              if ($txt -match '(https://[a-z0-9-]+\.trycloudflare\.com)') {
+                $urlOut = $Matches[1] + '/'
+                break
+              }
+              Start-Sleep -Seconds 1
+            }
+            return @{ Pid = $pidOut; Url = $urlOut }
+          }
+
+          Close-Popups
+          $bridgePid = Start-Bridge
+          for ($bi = 0; $bi -lt 15; $bi++) {
+            if (Test-HealthUrl 'http://127.0.0.1:6080/healthz' 2) { break }
             Start-Sleep -Seconds 1
           }
+
+          $tun = Start-Tunnel
+          $cfPid = $tun.Pid
+          $publicUrl = $tun.Url
           if (-not $publicUrl) {
             throw 'Could not obtain trycloudflare.com URL.'
           }
@@ -1213,6 +1357,7 @@ jobs:
 
           $deadline = (Get-Date).AddSeconds(21000)
           $swapRetries = 0
+          $tunnelFails = 0
           while ((Get-Date) -lt $deadline) {
             Close-Popups
             if (-not (Test-Path $swapFlag) -and $swapRetries -lt 4) {
@@ -1228,19 +1373,29 @@ jobs:
             if ($svc -and $svc.Status -ne 'Running') {
               Start-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
             }
-            if (-not $bridgePid -or -not (Get-Process -Id $bridgePid -ErrorAction SilentlyContinue)) {
-              $bridgePid = Start-Hidden ('"' + $pyExe + '" -u "' + $bridgePy + '"')
+            if (-not $bridgePid -or -not (Get-Process -Id $bridgePid -ErrorAction SilentlyContinue) -or -not (Test-HealthUrl 'http://127.0.0.1:6080/healthz' 4)) {
+              Write-Host 'Bridge unhealthy; restarting...'
+              $bridgePid = Start-Bridge
+              Start-Sleep -Seconds 2
             }
-            if (-not $cfPid -or -not (Get-Process -Id $cfPid -ErrorAction SilentlyContinue)) {
-              Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-              $cfPid = Start-Hidden ('"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"')
-              Start-Sleep -Seconds 6
-              $nt = Read-SharedText $cfLog
-              if ($nt -match '(https://[a-z0-9-]+\.trycloudflare\.com)') {
-                $publicUrl = $Matches[1] + '/'
+            $cfAlive = ($cfPid -and (Get-Process -Id $cfPid -ErrorAction SilentlyContinue))
+            if (-not $cfAlive) {
+              $tunnelFails = 3
+            } elseif (Test-HealthUrl ($publicUrl + 'healthz') 6) {
+              $tunnelFails = 0
+            } else {
+              $tunnelFails++
+            }
+            if ($tunnelFails -ge 3) {
+              Write-Host 'Tunnel unhealthy; restarting...'
+              $tun = Start-Tunnel
+              $cfPid = $tun.Pid
+              if ($tun.Url) {
+                $publicUrl = $tun.Url
+                $tunnelFails = 0
                 Write-Host "TUNNEL UPDATED: $publicUrl"
                 Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("**Updated link:** [" + $publicUrl + "](" + $publicUrl + ")")
               }
             }
-            Start-Sleep -Seconds 25
+            Start-Sleep -Seconds 15
           }
