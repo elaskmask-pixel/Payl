@@ -767,6 +767,11 @@ jobs:
           let rightNext = false;
           let activeId = null;
           let startX = 0, startY = 0, lastX = 0, lastY = 0, downTime = 0, moved = false;
+          let reconnectTimer = null, retryCount = 0, manualClose = false;
+
+          function clearRecon() {
+            if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+          }
 
           function showErr(msg) {
             statusEl.classList.remove('hide');
@@ -774,7 +779,7 @@ jobs:
             errBox.style.display = 'block';
             errBox.textContent = msg;
             retryBtn.style.display = 'inline-block';
-            retryBtn.onclick = () => connect();
+            retryBtn.onclick = () => { retryCount = 0; manualClose = false; connect(false); };
           }
 
           function placeCursor(x, y) {
@@ -796,18 +801,10 @@ jobs:
           function sendClick(x, y, button) {
             const c = canvasEl();
             if (!c) return;
-            const opts = { clientX: x, clientY: y, button, buttons: button === 2 ? 2 : 1, bubbles: true, cancelable: true };
-            c.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-            c.dispatchEvent(new MouseEvent('mousedown', opts));
-            setTimeout(() => {
-              c.dispatchEvent(new MouseEvent('mouseup', { clientX: x, clientY: y, button, buttons: 0, bubbles: true, cancelable: true }));
-            }, 35);
-          }
-
-          function sendWheel(x, y, dy) {
-            const c = canvasEl();
-            if (!c) return;
-            c.dispatchEvent(new WheelEvent('wheel', { clientX: x, clientY: y, deltaY: dy, bubbles: true, cancelable: true }));
+            const mask = button === 2 ? 2 : 1;
+            c.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true, cancelable: true }));
+            c.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button, buttons: mask, bubbles: true, cancelable: true }));
+            c.dispatchEvent(new MouseEvent('mouseup', { clientX: x, clientY: y, button, buttons: 0, bubbles: true, cancelable: true }));
           }
 
           function muteNativeCursor(inst) {
@@ -831,10 +828,27 @@ jobs:
             }
           }
 
-          async function connect() {
-            try { if (rfb) { rfb.disconnect(); rfb = null; } } catch {}
-            statusEl.classList.remove('hide');
-            statusMsg.textContent = 'Connecting to SYED RDP Desktop 2027...';
+          function scheduleReconnect() {
+            if (manualClose || reconnectTimer) return;
+            if (retryCount >= 8) {
+              showErr('Disconnected from server. Tap Reconnect.');
+              return;
+            }
+            retryCount++;
+            const delay = Math.min(2000, 500 + retryCount * 200);
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              connect(true);
+            }, delay);
+          }
+
+          async function connect(silent) {
+            clearRecon();
+            try { if (rfb) { const old = rfb; rfb = null; old.disconnect(); } } catch {}
+            if (!silent) {
+              statusEl.classList.remove('hide');
+              statusMsg.textContent = 'Connecting to SYED RDP Desktop 2027...';
+            }
             errBox.style.display = 'none';
             retryBtn.style.display = 'none';
             screenEl.innerHTML = '';
@@ -842,6 +856,7 @@ jobs:
             try {
               if (!wsPwd) wsPwd = await window.__syedPwdPromise;
             } catch (e) {
+              if (silent) { scheduleReconnect(); return; }
               showErr(String(e && e.message || e));
               return;
             }
@@ -859,14 +874,17 @@ jobs:
             inst.focusOnClick = true;
 
             inst.addEventListener('connect', () => {
+              if (rfb !== inst) return;
               window.__syedReady = true;
+              retryCount = 0;
+              clearRecon();
               statusEl.classList.add('hide');
               if (touchMode) muteNativeCursor(inst);
             });
-            inst.addEventListener('disconnect', (ev) => {
-              if (rfb !== inst) return;
-              const detail = ev && ev.detail && ev.detail.clean ? 'Session closed.' : 'Disconnected from server.';
-              showErr(detail + ' Tap Reconnect.');
+            inst.addEventListener('disconnect', () => {
+              if (rfb !== inst || manualClose) return;
+              rfb = null;
+              scheduleReconnect();
             });
             inst.addEventListener('credentialsrequired', () => {
               if (wsPwd) inst.sendCredentials({ password: wsPwd });
@@ -894,23 +912,22 @@ jobs:
             const dy = e.clientY - lastY;
             lastX = e.clientX;
             lastY = e.clientY;
-            if (Math.hypot(e.clientX - startX, e.clientY - startY) > 7) moved = true;
-            if (moved) {
-              placeCursor(curX + dx * 1.15, curY + dy * 1.15);
-              sendMove(curX, curY);
+            if (!moved) {
+              if (Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
+              moved = true;
             }
+            placeCursor(curX + dx * 1.15, curY + dy * 1.15);
+            sendMove(curX, curY);
           });
 
           touchLayer.addEventListener('pointerup', (e) => {
             if (e.pointerId !== activeId) return;
             activeId = null;
-            if (!moved && (Date.now() - downTime) < 420) {
-              placeCursor(e.clientX, e.clientY);
-              const btn = rightNext ? 2 : 0;
+            if (!moved) {
+              const held = (Date.now() - downTime) >= 450;
+              const btn = (held || rightNext) ? 2 : 0;
               rightNext = false;
               sendClick(curX, curY, btn);
-            } else if (!moved) {
-              sendWheel(curX, curY, 120);
             }
           });
 
@@ -930,7 +947,12 @@ jobs:
             dockWrap.classList.remove('open');
           };
           document.getElementById('btnCad').onclick = () => { if (rfb) rfb.sendCtrlAltDel(); dockWrap.classList.remove('open'); };
-          document.getElementById('btnRecon').onclick = () => { dockWrap.classList.remove('open'); connect(); };
+          document.getElementById('btnRecon').onclick = () => {
+            dockWrap.classList.remove('open');
+            retryCount = 0;
+            manualClose = false;
+            connect(false);
+          };
 
           kbd.addEventListener('input', () => {
             if (!rfb || !kbd.value) return;
@@ -945,10 +967,16 @@ jobs:
             else if (e.key === 'Tab') { rfb.sendKey(0xff09, 'Tab'); e.preventDefault(); }
           });
 
-          window.addEventListener('pagehide', () => { try { if (rfb) { rfb.disconnect(); rfb = null; } } catch {} });
-          window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
+          window.addEventListener('pagehide', () => {
+            manualClose = true;
+            clearRecon();
+            try { if (rfb) { rfb.disconnect(); rfb = null; } } catch {}
+          });
+          window.addEventListener('pageshow', (e) => {
+            if (e.persisted) { manualClose = false; retryCount = 0; connect(false); }
+          });
           window.addEventListener('resize', () => placeCursor(curX, curY));
-          connect();
+          connect(false);
           </script>
           </body>
           </html>
@@ -1107,7 +1135,7 @@ jobs:
                       stop.set()
 
               def ping_loop():
-                  while not stop.wait(20):
+                  while not stop.wait(15):
                       try:
                           safe_ws_send(b"\x89\x00")
                       except Exception:
@@ -1537,7 +1565,6 @@ jobs:
                   }
                   Start-Sleep -Seconds 2
                 }
-                # Never kill a live registered cloudflared tunnel if runner self-probe is blocked
                 if ($reg -and (Get-Process -Id $cp -ErrorAction SilentlyContinue)) {
                   Write-Host "Tunnel is live & registered; continuing without runner self-probe."
                   return "https://$hostName"
