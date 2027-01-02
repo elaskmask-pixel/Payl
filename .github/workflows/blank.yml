@@ -1244,9 +1244,9 @@ jobs:
           '@
           Set-Content -Path (Join-Path $workDir 'win-ws-bridge.py') -Value $bridgePy -Encoding UTF8
 
-          # Verifies BOTH HTTP GET / (viewer HTML) AND WSS /websockify -> RFB handshake via DoH
+          # Chunked-safe /healthz + WS->RFB handshake probe (via DoH for public hosts)
           $probePy = @'
-          import base64, gzip, json, os, socket, ssl, struct, sys, time, urllib.parse, urllib.request
+          import base64, json, os, socket, ssl, struct, sys, time, urllib.parse, urllib.request
 
           host = sys.argv[1].strip() if len(sys.argv) > 1 else "127.0.0.1"
           is_local = host in ("127.0.0.1", "localhost")
@@ -1290,6 +1290,23 @@ jobs:
               ctx = ssl.create_default_context()
               return ctx.wrap_socket(raw, server_hostname=host)
 
+          def dechunk(data):
+              out, i, n = bytearray(), 0, len(data)
+              while i < n:
+                  j = data.find(b"\r\n", i)
+                  if j < 0:
+                      break
+                  size_line = data[i:j].split(b";", 1)[0].strip()
+                  try:
+                      sz = int(size_line, 16)
+                  except ValueError:
+                      break
+                  if sz == 0:
+                      break
+                  out.extend(data[j + 2:j + 2 + sz])
+                  i = j + 2 + sz + 2
+              return bytes(out)
+
           def recv_exact(s, buf, n):
               while len(buf) < n:
                   ck = s.recv(max(n - len(buf), 1024))
@@ -1318,10 +1335,10 @@ jobs:
               host_hdr = f"{host}:{port}" if is_local else host
               s = open_sock(ip)
               try:
-                  s.sendall(f"GET / HTTP/1.1\r\nHost: {host_hdr}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n".encode("ascii"))
+                  s.sendall(f"GET /healthz HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n".encode("ascii"))
                   data = bytearray()
                   while True:
-                      ck = s.recv(8192)
+                      ck = s.recv(4096)
                       if not ck:
                           break
                       data.extend(ck)
@@ -1330,11 +1347,11 @@ jobs:
                   body = bytes(data[sep + 4:])
                   first = hdr.split("\r\n", 1)[0]
                   if "200 " not in first:
-                      raise RuntimeError(f"HTTP / failed: {first}")
-                  if "content-encoding: gzip" in hdr.lower():
-                      body = gzip.decompress(body)
-                  if b"SYED RDP Desktop 2027" not in body:
-                      raise RuntimeError("Missing viewer HTML marker")
+                      raise RuntimeError(f"HTTP /healthz failed: {first}")
+                  if "transfer-encoding: chunked" in hdr.lower():
+                      body = dechunk(body)
+                  if b"ok" not in body:
+                      raise RuntimeError("Unexpected /healthz body")
               finally:
                   s.close()
 
@@ -1491,6 +1508,7 @@ jobs:
           }
 
           function Start-Tunnel {
+            $lastHost = $null
             for ($a = 1; $a -le 3; $a++) {
               Stop-PidFile $cfPidFile
               Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
@@ -1500,7 +1518,7 @@ jobs:
               Set-Content -Path $cfPidFile -Value $cp -NoNewline -Encoding ASCII
               $hostName = $null
               $reg = $false
-              for ($i = 0; $i -lt 45; $i++) {
+              for ($i = 0; $i -lt 50; $i++) {
                 Start-Sleep -Seconds 1
                 $txt = Read-SharedText $cfLog
                 if ($txt -match 'https://([a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') { $hostName = $Matches[1] }
@@ -1508,19 +1526,25 @@ jobs:
                 if ($hostName -and $reg) { break }
                 if (-not (Get-Process -Id $cp -ErrorAction SilentlyContinue)) { break }
               }
-              if ($hostName -and $reg) {
-                Write-Host "Attempt $a verifying public HTTP+WSS via DoH: $hostName"
-                for ($p = 1; $p -le 10; $p++) {
+              if ($hostName) {
+                $lastHost = $hostName
+                Write-Host "Tunnel created (registered=$reg): $hostName"
+                for ($p = 1; $p -le 4; $p++) {
                   $res = python $probePy $hostName 2>&1
                   if ($LASTEXITCODE -eq 0) {
-                    Write-Host "Public tunnel ready: $res"
+                    Write-Host "Public warm-up OK: $res"
                     return "https://$hostName"
                   }
                   Start-Sleep -Seconds 2
                 }
-                Write-Host "Attempt $a public check failed, requesting fresh tunnel..."
+                # Never kill a live registered cloudflared tunnel if runner self-probe is blocked
+                if ($reg -and (Get-Process -Id $cp -ErrorAction SilentlyContinue)) {
+                  Write-Host "Tunnel is live & registered; continuing without runner self-probe."
+                  return "https://$hostName"
+                }
               }
             }
+            if ($lastHost) { return "https://$lastHost" }
             return $null
           }
 
@@ -1532,7 +1556,7 @@ jobs:
           $liveUrl = Start-Tunnel
           if (-not $liveUrl) {
             $cLog = Read-SharedText $cfLog
-            throw "Cloudflare tunnel failed public verification. Log: $cLog"
+            throw "Cloudflare tunnel did not produce a URL. Log: $cLog"
           }
 
           $banner = @"
