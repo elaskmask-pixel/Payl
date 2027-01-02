@@ -1,4 +1,16 @@
 # Copyright (c) 2027 SyEd NaQvI. All Rights Reserved.
+#
+# SYED Windows Server 2025 (6H Direct Link)
+#
+# OPTIONAL PERMANENT LINK (never changes across runs!):
+#   Option A (FREE, no domain needed): Add GitHub Repo Secrets:
+#     - NGROK_AUTHTOKEN  (from dashboard.ngrok.com)
+#     - NGROK_DOMAIN     (your free static domain, e.g. my-syed.ngrok-free.app)
+#   Option B (Cleanest, custom domain on Cloudflare DNS): Add GitHub Repo Secrets:
+#     - CLOUDFLARE_TUNNEL_TOKEN (pointing to http://127.0.0.1:6080)
+#     - PUBLIC_URL (optional display URL, e.g. https://rdp.yourdomain.com)
+#   Without secrets, it automatically uses Cloudflare Quick Tunnel (trycloudflare.com).
+
 name: SYED Windows Server 2025 (6H Direct Link)
 
 on:
@@ -6,10 +18,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: syed-win-6h-direct
-  cancel-in-progress: false
 
 jobs:
   desktop:
@@ -28,123 +36,183 @@ jobs:
           if (-not ('SyedWin.Native' -as [type])) {
             Add-Type -TypeDefinition @'
           using System;
-          using System.Text;
           using System.Runtime.InteropServices;
 
           namespace SyedWin {
             public static class Native {
-              [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
-              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplayDevices(string dev, uint idx, ref DISPLAY_DEVICE dd, uint flags);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettingsEx(string dev, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr lParam);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")] public static extern int ChangeDisplaySettingsExCommit(string dev, IntPtr dm, IntPtr hwnd, uint flags, IntPtr lParam);
-              [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, IntPtr pvParam, uint fWinIni);
+              [DllImport("user32.dll")]
+              public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
 
               [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
               public struct DEVMODE {
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-                public ushort dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+                public string dmDeviceName;
+                public ushort dmSpecVersion;
+                public ushort dmDriverVersion;
+                public ushort dmSize;
+                public ushort dmDriverExtra;
                 public uint dmFields;
-                public int dmPositionX, dmPositionY;
-                public uint dmDisplayOrientation, dmDisplayFixedOutput;
-                public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+                public int dmPositionX;
+                public int dmPositionY;
+                public uint dmDisplayOrientation;
+                public uint dmDisplayFixedOutput;
+                public short dmColor;
+                public short dmDuplex;
+                public short dmYResolution;
+                public short dmTTOption;
+                public short dmCollate;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+                public string dmFormName;
                 public ushort dmLogPixels;
-                public uint dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
-                public uint dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+                public uint dmBitsPerPel;
+                public uint dmPelsWidth;
+                public uint dmPelsHeight;
+                public uint dmDisplayFlags;
+                public uint dmDisplayFrequency;
+                public uint dmICMMethod;
+                public uint dmICMIntent;
+                public uint dmMediaType;
+                public uint dmDitherType;
+                public uint dmReserved1;
+                public uint dmReserved2;
+                public uint dmPanningWidth;
+                public uint dmPanningHeight;
               }
 
               [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
               public struct DISPLAY_DEVICE {
                 public uint cb;
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+                public string DeviceName;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+                public string DeviceString;
                 public uint StateFlags;
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
-                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+                public string DeviceID;
+                [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+                public string DeviceKey;
               }
 
-              const uint DD_ATTACHED = 0x1u, DD_PRIMARY = 0x4u, DD_MIRROR = 0x8u;
-              const uint CDS_UPDATEREG = 0x1u, CDS_PRIMARY = 0x10u, CDS_NORESET = 0x10000000u;
-              const uint DM_POS = 0x20u, DM_ORIENT = 0x80u, DM_BPP = 0x40000u, DM_W = 0x80000u, DM_H = 0x100000u;
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern bool EnumDisplayDevices(string lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
+
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+              public static extern int ChangeDisplaySettingsEx(string deviceName, ref DEVMODE devMode, IntPtr hwnd, uint flags, IntPtr lParam);
+
+              [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")]
+              public static extern int ChangeDisplaySettingsExCommit(string deviceName, IntPtr devMode, IntPtr hwnd, uint flags, IntPtr lParam);
+
+              const uint DISPLAY_DEVICE_ATTACHED = 0x1u;
+              const uint DISPLAY_DEVICE_PRIMARY = 0x4u;
+              const uint DISPLAY_DEVICE_MIRRORING = 0x8u;
+              const uint CDS_UPDATEREGISTRY = 0x00000001u;
+              const uint CDS_SET_PRIMARY = 0x00000010u;
+              const uint CDS_NORESET = 0x10000000u;
+              const uint DM_POSITION = 0x00000020u;
+              const uint DM_DISPLAYORIENTATION = 0x00000080u;
+              const uint DM_BITSPERPEL = 0x00040000u;
+              const uint DM_PELSWIDTH = 0x00080000u;
+              const uint DM_PELSHEIGHT = 0x00100000u;
+
               public static string LastLog = "";
 
               public static string GetCurrentMode() {
                 DEVMODE cur = new DEVMODE();
                 cur.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                if (EnumDisplaySettings(null, -1, ref cur)) return cur.dmPelsWidth + "x" + cur.dmPelsHeight;
+                if (EnumDisplaySettings(null, -1, ref cur)) {
+                  return cur.dmPelsWidth + "x" + cur.dmPelsHeight;
+                }
                 return "1280x720";
               }
 
               public static string ListDisplays() {
-                StringBuilder sb = new StringBuilder();
+                System.Text.StringBuilder sb = new System.Text.StringBuilder();
                 for (uint i = 0; i < 16; i++) {
                   DISPLAY_DEVICE dd = new DISPLAY_DEVICE();
                   dd.cb = (uint)Marshal.SizeOf(typeof(DISPLAY_DEVICE));
                   if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
-                  if ((dd.StateFlags & DD_MIRROR) != 0) continue;
-                  string m = "detached";
+                  if ((dd.StateFlags & DISPLAY_DEVICE_MIRRORING) != 0) continue;
+                  string modeStr = "detached";
                   DEVMODE cur = new DEVMODE();
                   cur.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                  if (EnumDisplaySettings(dd.DeviceName, -1, ref cur) && cur.dmPelsWidth > 0)
-                    m = cur.dmPelsWidth + "x" + cur.dmPelsHeight + "@" + cur.dmDisplayFrequency + "Hz";
-                  sb.Append(dd.DeviceName).Append("[").Append(dd.DeviceString).Append("] ")
-                    .Append(m).Append(" flags=0x").Append(dd.StateFlags.ToString("X")).Append("; ");
+                  if (EnumDisplaySettings(dd.DeviceName, -1, ref cur) && cur.dmPelsWidth > 0) {
+                    modeStr = cur.dmPelsWidth + "x" + cur.dmPelsHeight + "@" + cur.dmDisplayFrequency + "Hz";
+                  }
+                  int modeCount = 0;
+                  DEVMODE tmp = new DEVMODE();
+                  tmp.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+                  while (EnumDisplaySettings(dd.DeviceName, modeCount, ref tmp) && modeCount < 256) modeCount++;
+                  sb.Append(dd.DeviceName).Append(" [").Append(dd.DeviceString).Append("] flags=0x")
+                    .Append(dd.StateFlags.ToString("X")).Append(" cur=").Append(modeStr)
+                    .Append(" modes=").Append(modeCount).Append("; ");
                 }
                 return sb.ToString();
               }
 
-              static bool IsPortraitActive() {
+              private static bool IsPortraitActive() {
                 DEVMODE cur = new DEVMODE();
                 cur.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
                 return EnumDisplaySettings(null, -1, ref cur) && cur.dmPelsHeight > cur.dmPelsWidth && cur.dmPelsWidth >= 480;
               }
 
-              static int ApplyMode(string targetDev, bool isPrimary, ref DEVMODE dm) {
+              private static int ApplyModeOnDevice(string targetDev, bool isPrimary, ref DEVMODE dm) {
                 if (isPrimary) {
-                  dm.dmFields = DM_W | DM_H | DM_BPP;
-                  int r1 = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREG, IntPtr.Zero);
+                  dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                  int r1 = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
                   if (r1 == 0) return 0;
-                  dm.dmFields = DM_W | DM_H;
-                  int r2 = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREG, IntPtr.Zero);
+                  dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                  int r2 = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
                   if (r2 == 0) return 0;
                   return ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, 0u, IntPtr.Zero);
                 }
+
                 dm.dmPositionX = 0;
                 dm.dmPositionY = 0;
-                dm.dmFields = DM_POS | DM_W | DM_H | DM_BPP;
-                int st = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREG | CDS_NORESET | CDS_PRIMARY, IntPtr.Zero);
+                dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                int stageTarget = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET | CDS_SET_PRIMARY, IntPtr.Zero);
                 for (uint j = 0; j < 16; j++) {
                   DISPLAY_DEVICE od = new DISPLAY_DEVICE();
                   od.cb = (uint)Marshal.SizeOf(typeof(DISPLAY_DEVICE));
                   if (!EnumDisplayDevices(null, j, ref od, 0)) break;
-                  if (od.DeviceName == targetDev || (od.StateFlags & DD_MIRROR) != 0) continue;
-                  if ((od.StateFlags & DD_ATTACHED) != 0) {
-                    DEVMODE det = new DEVMODE();
-                    det.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                    det.dmFields = DM_POS | DM_W | DM_H;
-                    ChangeDisplaySettingsEx(od.DeviceName, ref det, IntPtr.Zero, CDS_UPDATEREG | CDS_NORESET, IntPtr.Zero);
+                  if (od.DeviceName == targetDev) continue;
+                  if ((od.StateFlags & DISPLAY_DEVICE_MIRRORING) != 0) continue;
+                  if ((od.StateFlags & DISPLAY_DEVICE_ATTACHED) != 0) {
+                    DEVMODE detach = new DEVMODE();
+                    detach.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+                    detach.dmPositionX = 0;
+                    detach.dmPositionY = 0;
+                    detach.dmPelsWidth = 0;
+                    detach.dmPelsHeight = 0;
+                    detach.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+                    ChangeDisplaySettingsEx(od.DeviceName, ref detach, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
                   }
                 }
-                int cm = ChangeDisplaySettingsExCommit(null, IntPtr.Zero, IntPtr.Zero, 0u, IntPtr.Zero);
-                LastLog += "promote(" + targetDev + "):s=" + st + ",c=" + cm + "; ";
-                if (cm == 0 && IsPortraitActive()) return 0;
-                int rd = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREG | CDS_PRIMARY, IntPtr.Zero);
-                LastLog += "direct(" + targetDev + ")=" + rd + "; ";
-                return rd;
+                int commitRet = ChangeDisplaySettingsExCommit(null, IntPtr.Zero, IntPtr.Zero, 0u, IntPtr.Zero);
+                LastLog += "promote(" + targetDev + "):stage=" + stageTarget + ",commit=" + commitRet + "; ";
+                if (commitRet == 0 && IsPortraitActive()) return 0;
+
+                int rDirect = ChangeDisplaySettingsEx(targetDev, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_SET_PRIMARY, IntPtr.Zero);
+                LastLog += "directPrimary(" + targetDev + ")=" + rDirect + "; ";
+                return rDirect;
               }
 
-              static bool TryPortrait(string dev, bool isPrimary, int[] prefW, int[] prefH) {
+              private static bool TrySetPortraitDevice(string devName, bool isPrimary, int[] prefW, int[] prefH) {
                 for (int i = 0; i < prefW.Length; i++) {
-                  int tw = prefW[i], th = prefH[i], idx = 0;
+                  int tw = prefW[i];
+                  int th = prefH[i];
                   DEVMODE dm = new DEVMODE();
                   dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                  while (EnumDisplaySettings(dev, idx, ref dm)) {
+                  int idx = 0;
+                  while (EnumDisplaySettings(devName, idx, ref dm)) {
                     if (dm.dmPelsWidth == (uint)tw && dm.dmPelsHeight == (uint)th && dm.dmBitsPerPel >= 24) {
-                      int ret = ApplyMode(dev, isPrimary, ref dm);
-                      LastLog += dev + ":" + tw + "x" + th + "=" + ret + "; ";
+                      int ret = ApplyModeOnDevice(devName, isPrimary, ref dm);
+                      LastLog += devName + ":" + tw + "x" + th + "->ret=" + ret + "; ";
                       if (ret == 0 && IsPortraitActive()) return true;
                       break;
                     }
@@ -153,25 +221,30 @@ jobs:
                 }
                 DEVMODE any = new DEVMODE();
                 any.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                int ai = 0;
-                while (EnumDisplaySettings(dev, ai, ref any)) {
+                int aIdx = 0;
+                while (EnumDisplaySettings(devName, aIdx, ref any)) {
                   if (any.dmPelsHeight > any.dmPelsWidth && any.dmPelsWidth >= 600 && any.dmBitsPerPel >= 24) {
-                    int ret = ApplyMode(dev, isPrimary, ref any);
+                    uint aw = any.dmPelsWidth;
+                    uint ah = any.dmPelsHeight;
+                    int ret = ApplyModeOnDevice(devName, isPrimary, ref any);
+                    LastLog += devName + ":any(" + aw + "x" + ah + ")->ret=" + ret + "; ";
                     if (ret == 0 && IsPortraitActive()) return true;
                   }
-                  ai++;
+                  aIdx++;
                 }
                 DEVMODE rot = new DEVMODE();
                 rot.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
-                if (EnumDisplaySettings(dev, -1, ref rot) && rot.dmPelsWidth > rot.dmPelsHeight) {
-                  uint ow = rot.dmPelsWidth, oh = rot.dmPelsHeight;
-                  rot.dmPelsWidth = oh;
-                  rot.dmPelsHeight = ow;
+                if (EnumDisplaySettings(devName, -1, ref rot) && rot.dmPelsWidth > rot.dmPelsHeight) {
+                  uint origW = rot.dmPelsWidth;
+                  uint origH = rot.dmPelsHeight;
+                  rot.dmPelsWidth = origH;
+                  rot.dmPelsHeight = origW;
                   rot.dmDisplayOrientation = 1;
-                  rot.dmFields = DM_ORIENT | DM_W | DM_H | DM_BPP;
-                  int rr = ChangeDisplaySettingsEx(dev, ref rot, IntPtr.Zero, CDS_UPDATEREG, IntPtr.Zero);
-                  if (rr != 0) rr = ChangeDisplaySettingsEx(dev, ref rot, IntPtr.Zero, 0u, IntPtr.Zero);
-                  if (rr == 0 && IsPortraitActive()) return true;
+                  rot.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                  int rRot = ChangeDisplaySettingsEx(devName, ref rot, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
+                  if (rRot != 0) rRot = ChangeDisplaySettingsEx(devName, ref rot, IntPtr.Zero, 0u, IntPtr.Zero);
+                  LastLog += devName + ":rot90(" + origH + "x" + origW + ")->ret=" + rRot + "; ";
+                  if (rRot == 0 && IsPortraitActive()) return true;
                 }
                 return false;
               }
@@ -183,34 +256,44 @@ jobs:
                     DISPLAY_DEVICE dd = new DISPLAY_DEVICE();
                     dd.cb = (uint)Marshal.SizeOf(typeof(DISPLAY_DEVICE));
                     if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
-                    if ((dd.StateFlags & DD_MIRROR) != 0) continue;
+                    if ((dd.StateFlags & DISPLAY_DEVICE_MIRRORING) != 0) continue;
                     string ds = dd.DeviceString ?? "";
-                    bool isVirt = ds.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                  ds.IndexOf("MttVDD", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                  ds.IndexOf("IddSample", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                  ds.IndexOf("Indirect", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if ((pass == 0 && !isVirt) || (pass == 1 && isVirt)) continue;
-                    bool isPrimary = (dd.StateFlags & DD_PRIMARY) != 0;
-                    if (TryPortrait(dd.DeviceName, isPrimary, prefW, prefH)) return GetCurrentMode();
+                    bool isVirtual = ds.IndexOf("Virtual", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     ds.IndexOf("MttVDD", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     ds.IndexOf("IddSample", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                     ds.IndexOf("Indirect", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (pass == 0 && !isVirtual) continue;
+                    if (pass == 1 && isVirtual) continue;
+                    bool isPrimary = (dd.StateFlags & DISPLAY_DEVICE_PRIMARY) != 0;
+                    if (TrySetPortraitDevice(dd.DeviceName, isPrimary, prefW, prefH)) {
+                      return GetCurrentMode();
+                    }
                   }
                 }
                 return GetCurrentMode();
               }
 
               public static string SetBestFallback(int[] prefW, int[] prefH) {
+                LastLog = "";
                 for (int i = 0; i < prefW.Length; i++) {
-                  int tw = prefW[i], th = prefH[i], idx = 0;
+                  int tw = prefW[i];
+                  int th = prefH[i];
                   DEVMODE dm = new DEVMODE();
                   dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+                  int idx = 0;
                   while (EnumDisplaySettings(null, idx, ref dm)) {
                     if (dm.dmPelsWidth == (uint)tw && dm.dmPelsHeight == (uint)th && dm.dmBitsPerPel >= 24) {
-                      dm.dmFields = DM_W | DM_H | DM_BPP;
-                      int r = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, CDS_UPDATEREG, IntPtr.Zero);
-                      if (r != 0) {
-                        dm.dmFields = DM_W | DM_H;
-                        r = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, CDS_UPDATEREG, IntPtr.Zero);
+                      dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+                      int r1 = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
+                      if (r1 != 0) {
+                        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+                        r1 = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
                       }
-                      if (r == 0) return GetCurrentMode();
+                      if (r1 != 0) {
+                        r1 = ChangeDisplaySettingsEx(null, ref dm, IntPtr.Zero, 0u, IntPtr.Zero);
+                      }
+                      LastLog += "fb:" + tw + "x" + th + "->ret=" + r1 + "; ";
+                      if (r1 == 0) return GetCurrentMode();
                       break;
                     }
                     idx++;
@@ -223,50 +306,51 @@ jobs:
           '@
           }
 
-          function Hide-RunnerAndPopups {
+          function Minimize-RunnerWindow {
             try {
               Get-Process | Where-Object {
                 $_.MainWindowHandle -ne [IntPtr]::Zero -and (
-                  $_.MainWindowTitle -match 'GitHub|hosted-compute|Runner|Host|ProgramData' -or
+                  $_.MainWindowTitle -match 'GitHub|hosted-compute|Runner|Host|Windows Cloud Desktop|ProgramData' -or
                   $_.ProcessName -in @('WindowsTerminal', 'OpenConsole')
                 )
               } | ForEach-Object {
                 [SyedWin.Native]::ShowWindowAsync($_.MainWindowHandle, 0) | Out-Null
               }
-              $popups = @('SystemPropertiesPerformance', 'SystemPropertiesAdvanced', 'SystemPropertiesComputerName')
-              Get-Process -Name $popups -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-              foreach ($t in @('System Properties', 'Performance Options')) {
-                $h = [SyedWin.Native]::FindWindow('#32770', $t)
-                if ($h -ne [IntPtr]::Zero) {
-                  [SyedWin.Native]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-                }
-              }
-            } catch {}
+            } catch {
+              Write-Host 'Skip hiding runner window.'
+            }
           }
 
-          $prefPW = [int[]](720, 768, 720, 680, 1080)
-          $prefPH = [int[]](1104, 1200, 1280, 1280, 1920)
-          $isPortrait = $false
           $deskW = 720
           $deskH = 1104
-          Write-Host "Displays before: $([SyedWin.Native]::ListDisplays())"
+          $prefPW = [int[]](720, 768, 720, 680, 1080)
+          $prefPH = [int[]](1104, 1200, 1280, 1280, 1920)
+          $isPortraitMode = $false
 
+          Write-Host "Displays before setup: $([SyedWin.Native]::ListDisplays())"
           try {
-            $m1 = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
-            Write-Host "Tier 1: $m1"
-            if ($m1 -match '^(\d+)x(\d+)$' -and ([int]$Matches[2] -gt [int]$Matches[1])) {
+            $appliedMode = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
+            Write-Host "Tier 1 result: $appliedMode | $([SyedWin.Native]::LastLog)"
+            if ($appliedMode -match '^(\d+)x(\d+)$') {
               $deskW = [int]$Matches[1]
               $deskH = [int]$Matches[2]
-              $isPortrait = $true
+              if ($deskH -gt $deskW) {
+                $isPortraitMode = $true
+                Write-Host "Tier 1 portrait active: $($deskW)x$($deskH)"
+              }
             }
-          } catch {}
+          } catch {
+            Write-Host "Tier 1 skipped: $($_.Exception.Message)"
+          }
 
-          if (-not $isPortrait) {
-            Write-Host "Tier 2: Installing Virtual Display Driver (720x1104 portrait)..."
+          if (-not $isPortraitMode) {
+            Write-Host 'Tier 2: Installing Virtual Display Driver (720x1104 portrait)...'
             try {
               $vddDir = 'C:\VirtualDisplayDriver'
               $vddTmp = Join-Path $workDir 'vdd-setup'
-              New-Item -ItemType Directory -Path $vddDir, $vddTmp -Force | Out-Null
+              New-Item -ItemType Directory -Path $vddDir -Force | Out-Null
+              New-Item -ItemType Directory -Path $vddTmp -Force | Out-Null
+
               $vddXml = @'
           <?xml version="1.0" encoding="utf-8"?>
           <vdd_settings>
@@ -288,43 +372,41 @@ jobs:
           </vdd_settings>
           '@
               Set-Content -Path (Join-Path $vddDir 'vdd_settings.xml') -Value $vddXml -Encoding UTF8
-              $vddReg = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
-              New-Item -Path $vddReg -Force | Out-Null
-              Set-ItemProperty -Path $vddReg -Name 'VDDPATH' -Value $vddDir -Type String
 
-              $ghHdr = @{ 'User-Agent' = 'syed-rdp/1.0' }
-              $vddUrl = 'https://api.github.com/repos/VirtualDrivers/Virtual-Display-Driver/releases/latest'
-              $vddRel = Invoke-RestMethod -Uri $vddUrl -Headers $ghHdr -TimeoutSec 20
+              $vddRegKey = 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver'
+              if (-not (Test-Path $vddRegKey)) { New-Item -Path $vddRegKey -Force | Out-Null }
+              Set-ItemProperty -Path $vddRegKey -Name 'VDDPATH' -Value $vddDir -Type String
+
+              $ghHeaders = @{ 'User-Agent' = 'syed-rdp-setup/1.0' }
+              $vddRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/VirtualDrivers/Virtual-Display-Driver/releases/latest' -Headers $ghHeaders -TimeoutSec 20
               $vddAsset = $vddRel.assets | Where-Object {
                 $_.name -match '\.zip$' -and $_.name -notmatch 'ARM64|arm64' -and $_.name -match 'Driver|VDD|x64'
               } | Sort-Object { if ($_.name -match 'Driver\.Only|Driver-Only|Signed') { 0 } else { 1 } } | Select-Object -First 1
               if (-not $vddAsset) {
-                throw "No x64 VDD zip found."
+                throw "No x64 driver zip found in Virtual-Display-Driver release."
               }
-
               $vddZip = Join-Path $vddTmp 'vdd.zip'
               $vddExt = Join-Path $vddTmp 'vdd'
+              Write-Host "Downloading $($vddAsset.name)..."
               Invoke-WebRequest -Uri $vddAsset.browser_download_url -OutFile $vddZip -UseBasicParsing -TimeoutSec 45
               Expand-Archive -Path $vddZip -DestinationPath $vddExt -Force
 
               $infFile = Get-ChildItem -Path $vddExt -Filter 'MttVDD.inf' -Recurse | Select-Object -First 1
+              if (-not $infFile) { $infFile = Get-ChildItem -Path $vddExt -Filter '*.inf' -Recurse | Select-Object -First 1 }
               if (-not $infFile) {
-                $infFile = Get-ChildItem -Path $vddExt -Filter '*.inf' -Recurse | Select-Object -First 1
+                throw "MttVDD.inf not found inside driver archive."
               }
-              if (-not $infFile) {
-                throw "MttVDD.inf not found."
-              }
+              Copy-Item -Path (Join-Path $vddDir 'vdd_settings.xml') -Destination (Join-Path $infFile.DirectoryName 'vdd_settings.xml') -Force -ErrorAction SilentlyContinue
 
-              Copy-Item (Join-Path $vddDir 'vdd_settings.xml') (Join-Path $infFile.DirectoryName 'vdd_settings.xml') -Force -ErrorAction SilentlyContinue
-              Get-ChildItem -Path $infFile.DirectoryName -Filter '*.cat' -Recurse | ForEach-Object {
+              $catFiles = Get-ChildItem -Path $infFile.DirectoryName -Filter '*.cat' -Recurse
+              foreach ($cf in $catFiles) {
                 try {
-                  $sig = Get-AuthenticodeSignature -FilePath $_.FullName
+                  $sig = Get-AuthenticodeSignature -FilePath $cf.FullName
                   if ($sig.SignerCertificate) {
-                    $cp = Join-Path $vddTmp ($sig.SignerCertificate.Thumbprint + '.cer')
-                    $raw = $sig.SignerCertificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)
-                    [System.IO.File]::WriteAllBytes($cp, $raw)
-                    Import-Certificate -FilePath $cp -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' -ErrorAction SilentlyContinue | Out-Null
-                    Import-Certificate -FilePath $cp -CertStoreLocation 'Cert:\LocalMachine\Root' -ErrorAction SilentlyContinue | Out-Null
+                    $cerPath = Join-Path $vddTmp ($sig.SignerCertificate.Thumbprint + '.cer')
+                    [System.IO.File]::WriteAllBytes($cerPath, $sig.SignerCertificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+                    Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' -ErrorAction SilentlyContinue | Out-Null
+                    Import-Certificate -FilePath $cerPath -CertStoreLocation 'Cert:\LocalMachine\Root' -ErrorAction SilentlyContinue | Out-Null
                   }
                 } catch {}
               }
@@ -333,342 +415,349 @@ jobs:
                 Import-Certificate -FilePath $_.FullName -CertStoreLocation 'Cert:\LocalMachine\Root' -ErrorAction SilentlyContinue | Out-Null
               }
 
-              $nefRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/nefarius/nefcon/releases/latest' -Headers $ghHdr -TimeoutSec 20
+              $nefRel = Invoke-RestMethod -Uri 'https://api.github.com/repos/nefarius/nefcon/releases/latest' -Headers $ghHeaders -TimeoutSec 20
               $nefAsset = $nefRel.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
               if (-not $nefAsset) {
-                throw "No nefcon zip found."
+                throw "No nefcon zip found in latest release."
               }
               $nefZip = Join-Path $vddTmp 'nefcon.zip'
               $nefExt = Join-Path $vddTmp 'nefcon'
               Invoke-WebRequest -Uri $nefAsset.browser_download_url -OutFile $nefZip -UseBasicParsing -TimeoutSec 45
               Expand-Archive -Path $nefZip -DestinationPath $nefExt -Force
               $nefExe = Get-ChildItem -Path $nefExt -Filter 'nefconw.exe' -Recurse | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+              if (-not $nefExe) { $nefExe = Get-ChildItem -Path $nefExt -Filter 'nefconw.exe' -Recurse | Select-Object -First 1 }
               if (-not $nefExe) {
-                $nefExe = Get-ChildItem -Path $nefExt -Filter 'nefconw.exe' -Recurse | Select-Object -First 1
-              }
-              if (-not $nefExe) {
-                throw "nefconw.exe not found."
+                throw "nefconw.exe not found inside nefcon archive."
               }
 
               $hwid = 'Root\MttVDD'
               $infText = Get-Content -Path $infFile.FullName -Raw
               if ($infText -match '(Root\\[A-Za-z0-9_]+)') { $hwid = $Matches[1] }
-              $clsGuid = '4d36e968-e325-11ce-bfc1-08002be10318'
-              & $nefExe.FullName --create-device-node --hardware-id $hwid --class-name Display --class-guid $clsGuid | Out-Host
+              Write-Host "Installing VDD ($hwid) via $($infFile.Name)..."
+              & $nefExe.FullName --create-device-node --hardware-id $hwid --class-name Display --class-guid 4d36e968-e325-11ce-bfc1-08002be10318 | Out-Host
               & $nefExe.FullName --install-driver --inf-path $infFile.FullName | Out-Host
               Start-Sleep -Seconds 3
 
-              $after = [SyedWin.Native]::ListDisplays()
-              if ($after -notmatch 'Virtual|MttVDD|IddSample|Indirect') {
+              $afterInstall = [SyedWin.Native]::ListDisplays()
+              if ($afterInstall -notmatch 'Virtual|MttVDD|IddSample|Indirect') {
                 pnputil.exe /add-driver "$($infFile.FullName)" /install | Out-Host
                 Start-Sleep -Seconds 3
-                $after = [SyedWin.Native]::ListDisplays()
+                $afterInstall = [SyedWin.Native]::ListDisplays()
               }
-              Write-Host "Displays after VDD: $after"
+              Write-Host "Displays after VDD install: $afterInstall"
 
-              $mv = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
-              Write-Host "Tier 2 direct: $mv | $([SyedWin.Native]::LastLog)"
-              if ($mv -notmatch '^(\d+)x(\d+)$' -or ([int]$Matches[2] -le [int]$Matches[1])) {
-                Start-Process 'DisplaySwitch.exe' '/external' -NoNewWindow -ErrorAction SilentlyContinue
+              $appliedVdd = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
+              Write-Host "Tier 2 direct switch: $appliedVdd | $([SyedWin.Native]::LastLog)"
+              if ($appliedVdd -notmatch '^(\d+)x(\d+)$' -or ([int]$Matches[2] -le [int]$Matches[1])) {
+                Start-Process -FilePath 'DisplaySwitch.exe' -ArgumentList '/external' -NoNewWindow -ErrorAction SilentlyContinue
                 Start-Sleep -Seconds 3
-                $mv = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
-                Write-Host "Tier 2 external: $mv"
+                $appliedVdd = [SyedWin.Native]::SetBestPortrait($prefPW, $prefPH)
+                Write-Host "Tier 2 after /external: $appliedVdd | $([SyedWin.Native]::LastLog)"
               }
-              if ($mv -match '^(\d+)x(\d+)$' -and ([int]$Matches[2] -gt [int]$Matches[1])) {
-                $deskW = [int]$Matches[1]
-                $deskH = [int]$Matches[2]
-                $isPortrait = $true
-                Write-Host "Portrait active: $($deskW)x$($deskH)"
-              } else {
-                Start-Process 'DisplaySwitch.exe' '/internal' -NoNewWindow -ErrorAction SilentlyContinue
+              if ($appliedVdd -match '^(\d+)x(\d+)$') {
+                $candW = [int]$Matches[1]
+                $candH = [int]$Matches[2]
+                if ($candH -gt $candW) {
+                  $deskW = $candW
+                  $deskH = $candH
+                  $isPortraitMode = $true
+                  Write-Host "Tier 2 Virtual Display portrait active: $($deskW)x$($deskH)"
+                } else {
+                  Start-Process -FilePath 'DisplaySwitch.exe' -ArgumentList '/internal' -NoNewWindow -ErrorAction SilentlyContinue
+                  Start-Sleep -Seconds 2
+                }
               }
             } catch {
               Write-Host "Tier 2 skipped: $($_.Exception.Message)"
-              Start-Process 'DisplaySwitch.exe' '/internal' -NoNewWindow -ErrorAction SilentlyContinue
+              Start-Process -FilePath 'DisplaySwitch.exe' -ArgumentList '/internal' -NoNewWindow -ErrorAction SilentlyContinue
             }
           }
 
-          if (-not $isPortrait) {
-            $fb = [SyedWin.Native]::SetBestFallback([int[]](1280, 1024, 1280, 1280), [int[]](1024, 768, 800, 720))
-            Write-Host "Tier 3 fallback: $fb"
+          if (-not $isPortraitMode) {
+            $fallbackMode = [SyedWin.Native]::SetBestFallback([int[]](1280, 1024, 1280, 1280), [int[]](1024, 768, 800, 720))
+            if ($fallbackMode -match '^(\d+)x(\d+)$') {
+              $deskW = [int]$Matches[1]
+              $deskH = [int]$Matches[2]
+            }
+            Write-Host "Active Windows display resolution: $($deskW)x$($deskH)"
           }
 
           try {
-            $pers = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
-            if (-not (Test-Path $pers)) { New-Item -Path $pers -Force | Out-Null }
-            Set-ItemProperty -Path $pers -Name 'EnableTransparency' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            $persKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+            if (-not (Test-Path $persKey)) { New-Item -Path $persKey -Force | Out-Null }
+            Set-ItemProperty -Path $persKey -Name 'EnableTransparency' -Value 0 -Type DWord -ErrorAction SilentlyContinue
             Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'MenuShowDelay' -Value '0' -Type String -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'FontSmoothing' -Value '2' -Type String -ErrorAction SilentlyContinue
             Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name 'DragFullWindows' -Value '1' -Type String -ErrorAction SilentlyContinue
-            $ve = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects'
-            if (-not (Test-Path $ve)) { New-Item -Path $ve -Force | Out-Null }
-            Set-ItemProperty -Path $ve -Name 'VisualFXSetting' -Value 2 -Type DWord -ErrorAction SilentlyContinue
+            $veKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects'
+            if (-not (Test-Path $veKey)) { New-Item -Path $veKey -Force | Out-Null }
+            Set-ItemProperty -Path $veKey -Name 'VisualFXSetting' -Value 2 -Type DWord -ErrorAction SilentlyContinue
             Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' -Name 'Win32PrioritySeparation' -Value 38 -Type DWord -ErrorAction SilentlyContinue
-
-            $hideKeys = @(
+            foreach ($deskIconKey in @(
               'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel',
               'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\ClassicStartMenu',
               'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel'
-            )
-            foreach ($dk in $hideKeys) {
-              if (-not (Test-Path $dk)) { New-Item -Path $dk -Force -ErrorAction SilentlyContinue | Out-Null }
-              Set-ItemProperty -Path $dk -Name '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            )) {
+              if (-not (Test-Path $deskIconKey)) { New-Item -Path $deskIconKey -Force -ErrorAction SilentlyContinue | Out-Null }
+              Set-ItemProperty -Path $deskIconKey -Name '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' -Value 0 -Type DWord -ErrorAction SilentlyContinue
             }
-
-            $mk = 'HKCU:\Control Panel\Mouse'
-            if (Test-Path $mk) {
-              foreach ($mn in @('MouseSpeed', 'MouseThreshold1', 'MouseThreshold2', 'MouseTrails')) {
-                Set-ItemProperty -Path $mk -Name $mn -Value '0' -Type String -ErrorAction SilentlyContinue
+            $mouseKey = 'HKCU:\Control Panel\Mouse'
+            if (Test-Path $mouseKey) {
+              Set-ItemProperty -Path $mouseKey -Name 'MouseSpeed' -Value '0' -Type String -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $mouseKey -Name 'MouseThreshold1' -Value '0' -Type String -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $mouseKey -Name 'MouseThreshold2' -Value '0' -Type String -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $mouseKey -Name 'MouseTrails' -Value '0' -Type String -ErrorAction SilentlyContinue
+            }
+            $deskBagKey = 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
+            if (Test-Path $deskBagKey) {
+              try {
+                $bagProps = Get-ItemProperty -Path $deskBagKey -Name 'FFlags' -ErrorAction SilentlyContinue
+                $curFF = if ($null -ne $bagProps -and $null -ne $bagProps.FFlags) { [uint32]$bagProps.FFlags } else { [uint32]1075839524 }
+                $newFF = (($curFF -bor [uint32]4) -band (-bnot [uint32]1))
+                Set-ItemProperty -Path $deskBagKey -Name 'FFlags' -Value $newFF -Type DWord -ErrorAction SilentlyContinue
+              } catch {}
+            }
+            try {
+              if (-not ('SyedWin.PtrFx' -as [type])) {
+                Add-Type -Namespace SyedWin -Name PtrFx -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, System.IntPtr pvParam, uint fWinIni);'
               }
+              foreach ($spiAction in @(0x101B, 0x1015, 0x1021, 0x101D, 0x1025)) {
+                [SyedWin.PtrFx]::SystemParametersInfo([uint32]$spiAction, 0, [IntPtr]::Zero, 3) | Out-Null
+              }
+            } catch {}
+            $wmKey = 'HKCU:\Control Panel\Desktop\WindowMetrics'
+            if (Test-Path $wmKey) {
+              Set-ItemProperty -Path $wmKey -Name 'MinAnimate' -Value '0' -Type String -ErrorAction SilentlyContinue
             }
-            $bag = 'HKCU:\Software\Microsoft\Windows\Shell\Bags\1\Desktop'
-            if (Test-Path $bag) {
-              $bp = Get-ItemProperty -Path $bag -Name 'FFlags' -ErrorAction SilentlyContinue
-              $cf = if ($null -ne $bp -and $null -ne $bp.FFlags) { [uint32]$bp.FFlags } else { [uint32]1075839524 }
-              $nf = (($cf -bor [uint32]4) -band (-bnot [uint32]1))
-              Set-ItemProperty -Path $bag -Name 'FFlags' -Value $nf -Type DWord -ErrorAction SilentlyContinue
-            }
-            foreach ($spi in @(0x101B, 0x1015, 0x1021, 0x101D, 0x1025)) {
-              [SyedWin.Native]::SystemParametersInfo([uint32]$spi, 0, [IntPtr]::Zero, 3) | Out-Null
-            }
-            if (Test-Path 'HKCU:\Control Panel\Desktop\WindowMetrics') {
-              Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name 'MinAnimate' -Value '0' -Type String -ErrorAction SilentlyContinue
-            }
-            Start-Process 'ie4uinit.exe' '-show' -NoNewWindow -ErrorAction SilentlyContinue
           } catch {}
 
+          $swapFlag = Join-Path $workDir 'icons-swapped.flag'
           $swapCs = Join-Path $workDir 'swap-icons.cs'
           $swapPs1 = Join-Path $workDir 'swap-icons.ps1'
-          $swapSrc = @'
+          $swapCsSource = @'
           using System;
           using System.Runtime.InteropServices;
-
           namespace SyedWin {
             public static class DeskIcons {
-              delegate bool EnumCb(IntPtr h, IntPtr l);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string c, string w);
-              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
-              [DllImport("user32.dll")] static extern bool EnumWindows(EnumCb cb, IntPtr l);
-              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-              [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-              [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
-              [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
-              [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr h, IntPtr r, bool e);
-              [DllImport("user32.dll")] static extern bool UpdateWindow(IntPtr h);
-              [DllImport("shell32.dll")] static extern void SHChangeNotify(int e, uint f, IntPtr i1, IntPtr i2);
-              [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool inh, uint pid);
-              [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-              [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr p, IntPtr a, UIntPtr s, uint t, uint pr);
-              [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr p, IntPtr a, UIntPtr s, uint t);
-              [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr p, IntPtr a, IntPtr b, UIntPtr s, out UIntPtr w);
-              [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr p, IntPtr a, IntPtr b, UIntPtr s, out UIntPtr r);
-
-              [StructLayout(LayoutKind.Sequential)]
-              struct LVITEMW {
-                public uint mask; public int iItem, iSubItem; public uint state, stateMask;
-                public IntPtr pszText; public int cchTextMax, iImage; public IntPtr lParam;
-              }
-              [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
-
-              static IntPtr FindDefView() {
-                IntPtr dv = FindWindowEx(FindWindow("Progman", null), IntPtr.Zero, "SHELLDLL_DefView", null);
-                if (dv != IntPtr.Zero) return dv;
+              delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string lpClassName, string lpWindowName);
+              [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+              [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+              [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+              [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+              [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+              [DllImport("user32.dll")] static extern bool UpdateWindow(IntPtr hWnd);
+              [DllImport("shell32.dll")] static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+              [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+              [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr hObject);
+              [DllImport("kernel32.dll")] static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
+              [DllImport("kernel32.dll")] static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
+              [DllImport("kernel32.dll")] static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, IntPtr lpBuffer, UIntPtr nSize, out UIntPtr lpNumberOfBytesWritten);
+              [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, IntPtr lpBuffer, UIntPtr nSize, out UIntPtr lpNumberOfBytesRead);
+              [StructLayout(LayoutKind.Sequential)] struct LVITEMW { public uint mask; public int iItem; public int iSubItem; public uint state; public uint stateMask; public IntPtr pszText; public int cchTextMax; public int iImage; public IntPtr lParam; }
+              [StructLayout(LayoutKind.Sequential)] struct POINT { public int x; public int y; }
+              static IntPtr FindDesktopDefView() {
+                IntPtr progman = FindWindow("Progman", null);
+                IntPtr defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero) return defView;
                 IntPtr found = IntPtr.Zero;
                 EnumWindows(delegate(IntPtr h, IntPtr l) {
-                  IntPtr d = FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null);
-                  if (d != IntPtr.Zero) { found = d; return false; }
+                  IntPtr dv = FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null);
+                  if (dv != IntPtr.Zero) { found = dv; return false; }
                   return true;
                 }, IntPtr.Zero);
                 return found;
               }
-
-              public static string SwapThisPcAndFirefox(bool refresh) {
-                if (refresh) {
-                  SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
-                  System.Threading.Thread.Sleep(500);
-                }
-                IntPtr dv = FindDefView();
-                if (dv == IntPtr.Zero) return "NO_DEFVIEW";
-                IntPtr lv = FindWindowEx(dv, IntPtr.Zero, "SysListView32", null);
+              public static string SwapThisPcAndFirefox(bool forceRefresh) {
+                if (forceRefresh) { SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); System.Threading.Thread.Sleep(600); }
+                IntPtr defView = FindDesktopDefView();
+                if (defView == IntPtr.Zero) return "NO_DEFVIEW";
+                IntPtr lv = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
                 if (lv == IntPtr.Zero) return "NO_LISTVIEW";
-                int st = GetWindowLong(lv, -16);
-                if ((st & 0x0100) != 0) {
-                  SendMessage(dv, 0x0111, new IntPtr(0x7051), IntPtr.Zero);
-                  System.Threading.Thread.Sleep(200);
-                  st = GetWindowLong(lv, -16);
-                  if ((st & 0x0100) != 0) SetWindowLong(lv, -16, st & ~0x0100);
+                int style = GetWindowLong(lv, -16);
+                if ((style & 0x0100) != 0) {
+                  SendMessage(defView, 0x0111, new IntPtr(0x7051), IntPtr.Zero);
+                  System.Threading.Thread.Sleep(250);
+                  style = GetWindowLong(lv, -16);
+                  if ((style & 0x0100) != 0) SetWindowLong(lv, -16, style & ~0x0100);
                 }
-                uint pid = 0;
-                GetWindowThreadProcessId(lv, out pid);
+                uint pid = 0; GetWindowThreadProcessId(lv, out pid);
+                if (pid == 0) return "NO_PID";
                 int count = SendMessage(lv, 0x1004, IntPtr.Zero, IntPtr.Zero).ToInt32();
-                if (pid == 0 || count < 2) return "TOO_FEW";
-                IntPtr hp = OpenProcess(0x0038, false, pid);
-                if (hp == IntPtr.Zero) return "OPEN_FAIL";
-                int iSz = Marshal.SizeOf(typeof(LVITEMW)), tSz = 520, pSz = Marshal.SizeOf(typeof(POINT));
-                IntPtr rI = IntPtr.Zero, rT = IntPtr.Zero, rP = IntPtr.Zero;
-                IntPtr lI = Marshal.AllocHGlobal(iSz), lT = Marshal.AllocHGlobal(tSz), lP = Marshal.AllocHGlobal(pSz);
+                if (count < 2) return "TOO_FEW:" + count;
+                IntPtr hProc = OpenProcess(0x0038, false, pid);
+                if (hProc == IntPtr.Zero) return "OPEN_PROC_FAIL";
+                int itemSize = Marshal.SizeOf(typeof(LVITEMW)), textBytes = 520, ptSize = Marshal.SizeOf(typeof(POINT));
+                IntPtr rItem = IntPtr.Zero, rText = IntPtr.Zero, rPt = IntPtr.Zero;
+                IntPtr lItem = Marshal.AllocHGlobal(itemSize), lText = Marshal.AllocHGlobal(textBytes), lPt = Marshal.AllocHGlobal(ptSize);
                 try {
-                  rI = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)iSz, 0x3000, 0x04);
-                  rT = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)tSz, 0x3000, 0x04);
-                  rP = VirtualAllocEx(hp, IntPtr.Zero, (UIntPtr)pSz, 0x3000, 0x04);
-                  if (rI == IntPtr.Zero || rT == IntPtr.Zero || rP == IntPtr.Zero) return "ALLOC_FAIL";
-                  int iPc = -1, iFf = -1;
-                  POINT pPc = new POINT(), pFf = new POINT();
+                  rItem = VirtualAllocEx(hProc, IntPtr.Zero, (UIntPtr)itemSize, 0x3000, 0x04);
+                  rText = VirtualAllocEx(hProc, IntPtr.Zero, (UIntPtr)textBytes, 0x3000, 0x04);
+                  rPt = VirtualAllocEx(hProc, IntPtr.Zero, (UIntPtr)ptSize, 0x3000, 0x04);
+                  if (rItem == IntPtr.Zero || rText == IntPtr.Zero || rPt == IntPtr.Zero) return "ALLOC_FAIL";
+                  int idxThisPc = -1, idxFirefox = -1;
+                  POINT ptThisPc = new POINT(), ptFirefox = new POINT();
                   for (int i = 0; i < count; i++) {
-                    LVITEMW lvi = new LVITEMW { mask = 1, iItem = i, pszText = rT, cchTextMax = 260 };
-                    Marshal.StructureToPtr(lvi, lI, false);
-                    UIntPtr wr, rd;
-                    WriteProcessMemory(hp, rI, lI, (UIntPtr)iSz, out wr);
-                    SendMessage(lv, 0x1073, new IntPtr(i), rI);
-                    ReadProcessMemory(hp, rT, lT, (UIntPtr)tSz, out rd);
-                    string nm = (Marshal.PtrToStringUni(lT) ?? "").Trim();
-                    SendMessage(lv, 0x1010, new IntPtr(i), rP);
-                    ReadProcessMemory(hp, rP, lP, (UIntPtr)pSz, out rd);
-                    POINT pt = (POINT)Marshal.PtrToStructure(lP, typeof(POINT));
-                    if (nm.Equals("This PC", StringComparison.OrdinalIgnoreCase) || nm.Equals("Computer", StringComparison.OrdinalIgnoreCase)) {
-                      iPc = i; pPc = pt;
-                    } else if (nm.Equals("Firefox", StringComparison.OrdinalIgnoreCase) || nm.StartsWith("Mozilla Firefox", StringComparison.OrdinalIgnoreCase)) {
-                      iFf = i; pFf = pt;
-                    }
+                    LVITEMW lvi = new LVITEMW { mask = 1, iItem = i, iSubItem = 0, pszText = rText, cchTextMax = 260 };
+                    Marshal.StructureToPtr(lvi, lItem, false);
+                    UIntPtr written, read;
+                    WriteProcessMemory(hProc, rItem, lItem, (UIntPtr)itemSize, out written);
+                    SendMessage(lv, 0x1073, new IntPtr(i), rItem);
+                    ReadProcessMemory(hProc, rText, lText, (UIntPtr)textBytes, out read);
+                    string name = (Marshal.PtrToStringUni(lText) ?? "").Trim();
+                    SendMessage(lv, 0x1010, new IntPtr(i), rPt);
+                    ReadProcessMemory(hProc, rPt, lPt, (UIntPtr)ptSize, out read);
+                    POINT pt = (POINT)Marshal.PtrToStructure(lPt, typeof(POINT));
+                    if (string.Equals(name, "This PC", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "Computer", StringComparison.OrdinalIgnoreCase)) { idxThisPc = i; ptThisPc = pt; }
+                    else if (string.Equals(name, "Firefox", StringComparison.OrdinalIgnoreCase) || name.StartsWith("Mozilla Firefox", StringComparison.OrdinalIgnoreCase)) { idxFirefox = i; ptFirefox = pt; }
                   }
-                  if (iPc < 0 || iFf < 0) return "MISSING";
-                  if (pPc.y <= pFf.y) return "OK_ALREADY";
-                  SendMessage(lv, 0x100F, new IntPtr(iPc), new IntPtr(((pFf.y & 0xFFFF) << 16) | (pFf.x & 0xFFFF)));
-                  SendMessage(lv, 0x100F, new IntPtr(iFf), new IntPtr(((pPc.y & 0xFFFF) << 16) | (pPc.x & 0xFFFF)));
-                  InvalidateRect(lv, IntPtr.Zero, true);
-                  UpdateWindow(lv);
+                  if (idxThisPc < 0 || idxFirefox < 0) return "MISSING:count=" + count;
+                  if (ptThisPc.y <= ptFirefox.y) return "OK_ALREADY";
+                  SendMessage(lv, 0x100F, new IntPtr(idxThisPc), new IntPtr(((ptFirefox.y & 0xFFFF) << 16) | (ptFirefox.x & 0xFFFF)));
+                  SendMessage(lv, 0x100F, new IntPtr(idxFirefox), new IntPtr(((ptThisPc.y & 0xFFFF) << 16) | (ptThisPc.x & 0xFFFF)));
+                  InvalidateRect(lv, IntPtr.Zero, true); UpdateWindow(lv);
                   return "SWAPPED";
                 } finally {
-                  if (rI != IntPtr.Zero) VirtualFreeEx(hp, rI, UIntPtr.Zero, 0x8000);
-                  if (rT != IntPtr.Zero) VirtualFreeEx(hp, rT, UIntPtr.Zero, 0x8000);
-                  if (rP != IntPtr.Zero) VirtualFreeEx(hp, rP, UIntPtr.Zero, 0x8000);
-                  Marshal.FreeHGlobal(lI); Marshal.FreeHGlobal(lT); Marshal.FreeHGlobal(lP);
-                  CloseHandle(hp);
+                  if (rItem != IntPtr.Zero) VirtualFreeEx(hProc, rItem, UIntPtr.Zero, 0x8000);
+                  if (rText != IntPtr.Zero) VirtualFreeEx(hProc, rText, UIntPtr.Zero, 0x8000);
+                  if (rPt != IntPtr.Zero) VirtualFreeEx(hProc, rPt, UIntPtr.Zero, 0x8000);
+                  Marshal.FreeHGlobal(lItem); Marshal.FreeHGlobal(lText); Marshal.FreeHGlobal(lPt); CloseHandle(hProc);
                 }
               }
             }
           }
           '@
-          Set-Content -Path $swapCs -Value $swapSrc -Encoding UTF8
+          Set-Content -Path $swapCs -Value $swapCsSource -Encoding UTF8
 
-          $swapPs = @'
+          $swapScript = @'
           $ErrorActionPreference = 'Continue'
-          $flag = 'C:\syed-rdp\icons-swapped.flag'
-          if (-not ('SyedWin.DeskIcons' -as [type])) {
-            Add-Type -Path 'C:\syed-rdp\swap-icons.cs' -ErrorAction SilentlyContinue
-          }
-          for ($t = 1; $t -le 8; $t++) {
-            $r = [SyedWin.DeskIcons]::SwapThisPcAndFirefox($t -eq 1 -or $t -eq 4)
-            if ($r -eq 'SWAPPED' -or $r -eq 'OK_ALREADY') {
+          $flagFile = 'C:\syed-rdp\icons-swapped.flag'
+          $csFile = 'C:\syed-rdp\swap-icons.cs'
+          if (-not ('SyedWin.DeskIcons' -as [type])) { Add-Type -Path $csFile -ErrorAction SilentlyContinue }
+          for ($try = 1; $try -le 8; $try++) {
+            $res = [SyedWin.DeskIcons]::SwapThisPcAndFirefox($try -eq 1 -or $try -eq 4)
+            if ($res -like 'SWAPPED*' -or $res -like 'OK_ALREADY*') {
               Start-Sleep -Milliseconds 400
-              if ([SyedWin.DeskIcons]::SwapThisPcAndFirefox($false) -eq 'OK_ALREADY') {
-                Set-Content -Path $flag -Value 'ok' -NoNewline -Encoding ASCII
+              $chk = [SyedWin.DeskIcons]::SwapThisPcAndFirefox($false)
+              if ($chk -like 'OK_ALREADY*') {
+                Set-Content -Path $flagFile -Value 'ok' -NoNewline -Encoding ASCII
                 break
               }
             }
             Start-Sleep -Seconds 1
           }
           '@
-          Set-Content -Path $swapPs1 -Value $swapPs -Encoding UTF8
+          Set-Content -Path $swapPs1 -Value $swapScript -Encoding UTF8
           try {
-            $tn = 'SyedSwapDesktopIcons'
-            Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
-            $sa = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $swapPs1 + '"')
-            $sp = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
-            Register-ScheduledTask -TaskName $tn -Action $sa -Principal $sp -Force | Out-Null
-            Start-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue
+            $swapTask = 'SyedSwapDesktopIcons'
+            Unregister-ScheduledTask -TaskName $swapTask -Confirm:$false -ErrorAction SilentlyContinue
+            $sAct = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $swapPs1 + '"')
+            $sPrin = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
+            Register-ScheduledTask -TaskName $swapTask -Action $sAct -Principal $sPrin -Force | Out-Null
+            Start-ScheduledTask -TaskName $swapTask -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 3
-            Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $swapTask -Confirm:$false -ErrorAction SilentlyContinue
           } catch {}
 
           $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
           $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-          $rb = New-Object byte[] 8
-          $rng.GetBytes($rb)
+          $randBytes = New-Object byte[] 8
+          $rng.GetBytes($randBytes)
           $rng.Dispose()
           $sb = New-Object System.Text.StringBuilder
-          foreach ($b in $rb) { [void]$sb.Append($chars[$b % $chars.Length]) }
+          foreach ($b in $randBytes) { [void]$sb.Append($chars[$b % $chars.Length]) }
           $vncSecret = $sb.ToString()
           Write-Output "::add-mask::$vncSecret"
           Set-Content -Path (Join-Path $workDir 'vnc-secret.txt') -Value $vncSecret -NoNewline -Encoding ASCII
 
-          Write-Host "Installing TightVNC Server..."
+          Write-Host 'Installing TightVNC Server...'
           choco install tightvnc -y --no-progress | Out-Host
           if (-not (Get-Service -Name 'tvnserver' -ErrorAction SilentlyContinue)) {
-            throw "TightVNC service (tvnserver) not found."
+            throw "TightVNC service (tvnserver) not found after install."
           }
           Stop-Service -Name 'tvnserver' -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 2
 
-          $plain = New-Object byte[] 8
-          [Array]::Copy([System.Text.Encoding]::ASCII.GetBytes($vncSecret), $plain, 8)
+          $plainBytes = New-Object byte[] 8
+          $asciiBytes = [System.Text.Encoding]::ASCII.GetBytes($vncSecret)
+          [Array]::Copy($asciiBytes, $plainBytes, 8)
           $des = [System.Security.Cryptography.DES]::Create()
           $des.Mode = [System.Security.Cryptography.CipherMode]::ECB
           $des.Padding = [System.Security.Cryptography.PaddingMode]::None
           $des.Key = [byte[]](0xE8, 0x4A, 0xD6, 0x60, 0xC4, 0x72, 0x1A, 0xE0)
-          $encPwd = $des.CreateEncryptor().TransformFinalBlock($plain, 0, 8)
+          $encryptedPwd = $des.CreateEncryptor().TransformFinalBlock($plainBytes, 0, 8)
           $des.Dispose()
 
-          $reg = 'HKLM:\SOFTWARE\TightVNC\Server'
-          if (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }
-          Set-ItemProperty $reg 'Password' $encPwd -Type Binary
-          Set-ItemProperty $reg 'ControlPassword' $encPwd -Type Binary
-          $dwords = @{
-            UseVncAuthentication = 1; UseControlAuthentication = 1; AcceptRfbConnections = 1;
-            AllowLoopback = 1; LoopbackOnly = 1; RfbPort = 5900; AlwaysShared = 1;
-            NeverShared = 0; DisconnectClients = 0; RemoveWallpaper = 0; RemovePattern = 0;
-            RemoveAero = 0; PollingInterval = 33; UseMirrorDriver = 0; UseD3D = 0;
-            GrabTransparentWindows = 0; VideoRecognitionInterval = 250; LocalInputPriority = 0;
-            BlockLocalInput = 0; BlockRemoteInput = 0; DisconnectAction = 0
-          }
-          foreach ($kv in $dwords.GetEnumerator()) {
-            Set-ItemProperty $reg $kv.Key $kv.Value -Type DWord
-          }
-          $wow = 'HKLM:\SOFTWARE\WOW6432Node\TightVNC\Server'
-          if (Test-Path $wow) {
-            foreach ($wn in @('RemoveWallpaper', 'RemovePattern', 'UseMirrorDriver', 'UseD3D', 'GrabTransparentWindows')) {
-              Set-ItemProperty $wow $wn 0 -Type DWord -ErrorAction SilentlyContinue
-            }
-            Set-ItemProperty $wow 'PollingInterval' 33 -Type DWord -ErrorAction SilentlyContinue
-            Set-ItemProperty $wow 'VideoRecognitionInterval' 250 -Type DWord -ErrorAction SilentlyContinue
-          }
+          $regPath = 'HKLM:\SOFTWARE\TightVNC\Server'
+          if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+          Set-ItemProperty -Path $regPath -Name 'Password' -Value $encryptedPwd -Type Binary
+          Set-ItemProperty -Path $regPath -Name 'ControlPassword' -Value $encryptedPwd -Type Binary
+          Set-ItemProperty -Path $regPath -Name 'UseVncAuthentication' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'UseControlAuthentication' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AcceptRfbConnections' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AllowLoopback' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'LoopbackOnly' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RfbPort' -Value 5900 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'AlwaysShared' -Value 1 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'NeverShared' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'DisconnectClients' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RemoveWallpaper' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RemovePattern' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'RemoveAero' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'PollingInterval' -Value 33 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'UseMirrorDriver' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'UseD3D' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'GrabTransparentWindows' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'VideoRecognitionInterval' -Value 250 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'LocalInputPriority' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'BlockLocalInput' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'BlockRemoteInput' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'DisconnectAction' -Value 0 -Type DWord
+          Set-ItemProperty -Path $regPath -Name 'IdleTimeout' -Value 0 -Type DWord -ErrorAction SilentlyContinue
 
           Start-Service -Name 'tvnserver'
           Start-Sleep -Seconds 3
           Get-Process -Name 'tvnserver' -ErrorAction SilentlyContinue | ForEach-Object {
             try { $_.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::High } catch {}
           }
-
-          $vncOk = $false
+          $vncReady = $false
           for ($i = 0; $i -lt 20; $i++) {
-            $c = New-Object System.Net.Sockets.TcpClient
+            $client = New-Object System.Net.Sockets.TcpClient
             try {
-              $c.Connect('127.0.0.1', 5900)
-              if ($c.Connected) { $vncOk = $true; break }
-            } catch {
-              Start-Sleep -Seconds 1
-            } finally {
-              $c.Dispose()
-            }
+              $client.Connect('127.0.0.1', 5900)
+              if ($client.Connected) { $vncReady = $true; break }
+            } catch { Start-Sleep -Seconds 1 } finally { $client.Dispose() }
           }
-          if (-not $vncOk) {
-            throw "TightVNC did not listen on 127.0.0.1:5900."
+          if (-not $vncReady) {
+            throw "TightVNC did not start on 127.0.0.1:5900."
           }
 
+          Write-Host 'Downloading noVNC v1.7.0...'
           $novncDir = Join-Path $workDir 'novnc'
-          $novncTmp = Join-Path $workDir 'novnc-tmp'
-          New-Item -ItemType Directory -Path $novncDir, $novncTmp -Force | Out-Null
-          $tgz = Join-Path $novncTmp 'novnc.tgz'
+          if (Test-Path $novncDir) { Remove-Item $novncDir -Recurse -Force -ErrorAction SilentlyContinue }
+          New-Item -ItemType Directory -Path $novncDir -Force | Out-Null
+          $tgzPath = Join-Path $workDir 'novnc.tgz'
+          $novncOk = $false
           try {
-            Invoke-WebRequest -Uri 'https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz' -OutFile $tgz -UseBasicParsing -TimeoutSec 45
-            tar.exe -xzf $tgz -C $novncTmp
-            Copy-Item (Join-Path $novncTmp 'package\core') (Join-Path $novncDir 'core') -Recurse -Force
-            Copy-Item (Join-Path $novncTmp 'package\vendor') (Join-Path $novncDir 'vendor') -Recurse -Force
-          } catch {
-            $ghTgz = Join-Path $novncTmp 'novnc-gh.tar.gz'
-            Invoke-WebRequest -Uri 'https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.tar.gz' -OutFile $ghTgz -UseBasicParsing -TimeoutSec 45
-            tar.exe -xzf $ghTgz -C $novncTmp
-            Copy-Item (Join-Path $novncTmp 'noVNC-1.7.0\core') (Join-Path $novncDir 'core') -Recurse -Force
-            Copy-Item (Join-Path $novncTmp 'noVNC-1.7.0\vendor') (Join-Path $novncDir 'vendor') -Recurse -Force
+            Invoke-WebRequest -Uri 'https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz' -OutFile $tgzPath -UseBasicParsing -TimeoutSec 45
+            tar.exe -xzf $tgzPath -C $novncDir --strip-components=1
+            if (Test-Path (Join-Path $novncDir 'core\rfb.js')) { $novncOk = $true }
+          } catch {}
+          if (-not $novncOk) {
+            $zipPath = Join-Path $workDir 'novnc.zip'
+            $tmpExt = Join-Path $workDir 'novnc-gh'
+            if (Test-Path $tmpExt) { Remove-Item $tmpExt -Recurse -Force -ErrorAction SilentlyContinue }
+            Invoke-WebRequest -Uri 'https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.zip' -OutFile $zipPath -UseBasicParsing -TimeoutSec 45
+            Expand-Archive -Path $zipPath -DestinationPath $tmpExt -Force
+            $srcRoot = Get-ChildItem -Path $tmpExt -Directory | Select-Object -First 1
+            if ($srcRoot) {
+              Copy-Item -Path (Join-Path $srcRoot.FullName 'core') -Destination $novncDir -Recurse -Force
+              if (Test-Path (Join-Path $srcRoot.FullName 'vendor')) {
+                Copy-Item -Path (Join-Path $srcRoot.FullName 'vendor') -Destination $novncDir -Recurse -Force
+              }
+            }
           }
           if (-not (Test-Path (Join-Path $novncDir 'core\rfb.js'))) {
             throw "noVNC core/rfb.js missing after download."
@@ -682,956 +771,964 @@ jobs:
           <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
           <title>SYED RDP Desktop 2027</title>
           <style>
-          *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
-          html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;color:#fff;font-family:system-ui,-apple-system,sans-serif;touch-action:none}
-          #screen{position:fixed;inset:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center}
-          #screen canvas{display:block;image-rendering:auto}
+          *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+          html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000000;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;touch-action:none}
+          #stage{position:fixed;inset:0;width:100%;height:100%;background:#000000;overflow:hidden}
+          #screen{position:absolute;inset:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000000}
+          #screen canvas{touch-action:none;outline:none}
           body.touch-mode>canvas{display:none!important}
+          body.touch-mode #screen canvas{cursor:none!important}
+          #frozenFrame{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:5;display:none;background:#000000}
           #touchLayer{position:fixed;inset:0;z-index:20;touch-action:none;background:transparent}
-          #cursor{position:fixed;left:0;top:0;width:16px;height:16px;pointer-events:none;z-index:30;display:none;transform:translate(-2px,-1px);filter:drop-shadow(0 1px 2px rgba(0,0,0,.9))}
-          #status{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#000;color:#e5e7eb;font-size:14px;text-align:center;padding:20px}
-          #status.hide{display:none}
-          #errBox{display:none;max-width:340px;padding:10px 14px;border-radius:10px;background:rgba(127,29,29,.45);border:1px solid rgba(248,113,113,.5);color:#fecaca;font-size:12px;line-height:1.4;word-break:break-word}
-          #retryBtn{display:none;padding:9px 18px;border:1px solid rgba(255,255,255,.25);border-radius:999px;background:#111827;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+          #cursor{position:fixed;left:0;top:0;width:16px;height:16px;z-index:30;pointer-events:none;transform:translate(-2px,-1px);will-change:transform;display:none}
+          #cursor svg{width:16px;height:16px;display:block}
           #dockWrap{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:50;display:flex;align-items:center}
-          #dockTab{width:26px;height:56px;border:1px solid rgba(255,255,255,.2);border-right:0;border-radius:12px 0 0 12px;background:rgba(15,23,42,.82);color:#fff;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;backdrop-filter:blur(8px)}
-          #dock{display:none;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.18);border-right:0;border-radius:14px 0 0 14px;background:rgba(10,14,24,.88);backdrop-filter:blur(10px);min-width:118px}
-          #dockWrap.open #dock{display:flex}
-          #dockWrap.open #dockTab{display:none}
-          .dbtn{padding:8px 10px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(30,41,59,.85);color:#f8fafc;font-size:12px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap}
-          .dbtn:active{background:#2563eb}
-          #kbd{position:fixed;left:-9999px;top:0;opacity:0;width:1px;height:1px}
+          #dockToggle{background:rgba(15,18,24,0.88);border:1px solid rgba(255,255,255,0.16);border-right:none;color:#f1f5f9;width:28px;height:68px;border-radius:10px 0 0 10px;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+          #dockPanel{background:rgba(15,18,24,0.92);border:1px solid rgba(255,255,255,0.16);border-right:none;border-radius:12px 0 0 12px;padding:8px;display:none;flex-direction:column;gap:6px;width:136px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:-4px 8px 24px rgba(0,0,0,0.45)}
+          #dockWrap.open #dockToggle{display:none}
+          #dockWrap.open #dockPanel{display:flex}
+          .dockBtn{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);color:#f8fafc;font-size:13px;font-weight:600;padding:10px 10px;border-radius:8px;text-align:left;cursor:pointer;line-height:1.15}
+          .dockBtn:active{background:rgba(59,130,246,0.45)}
+          #statusPill{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:60;background:rgba(15,18,24,0.9);border:1px solid rgba(255,255,255,0.18);color:#e2e8f0;font-size:12px;font-weight:600;padding:6px 12px;border-radius:8px;pointer-events:none;display:none;white-space:nowrap}
+          #overlay{position:fixed;inset:0;z-index:70;background:#000000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center}
+          #overlay.hidden{display:none}
+          #overlayTitle{font-size:16px;font-weight:700;color:#ffffff}
+          #overlayMsg{font-size:13px;color:#cbd5e1;background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:8px 14px;max-width:320px}
+          #reconnectBtn{background:#2563eb;border:none;color:#ffffff;font-size:14px;font-weight:600;padding:10px 22px;border-radius:8px;cursor:pointer;display:none}
+          #kbdInput{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;font-size:16px}
           </style>
           </head>
-          <body>
-          <div id="screen"></div>
+          <body class="touch-mode">
+          <div id="stage"><img id="frozenFrame" alt=""><div id="screen"></div></div>
           <div id="touchLayer"></div>
-          <svg id="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2L19 11L11.8 12.6L9.4 20L4 2Z" fill="#fff" stroke="#000" stroke-width="1.6" stroke-linejoin="round"/></svg>
-          <div id="status"><div id="statusMsg">Connecting to SYED RDP Desktop 2027...</div><div id="errBox"></div><button id="retryBtn" type="button">Reconnect</button></div>
+          <div id="cursor" aria-hidden="true"><svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M2 1.2 L2 13.6 L5.2 10.6 L7.6 15.1 L9.4 14.2 L7.1 9.8 L11.5 9.8 Z" fill="#ffffff" stroke="#000000" stroke-width="1.15" stroke-linejoin="round"/></svg></div>
           <div id="dockWrap">
-            <button id="dockTab" type="button" aria-label="Open Controls">&#8249;</button>
-            <div id="dock">
-              <button class="dbtn" id="btnZoom" type="button">Zoom / Fit</button>
-              <button class="dbtn" id="btnKbd" type="button">Keyboard</button>
-              <button class="dbtn" id="btnRclick" type="button">Right Click</button>
-              <button class="dbtn" id="btnCad" type="button">Ctrl+Alt+Del</button>
-              <button class="dbtn" id="btnRecon" type="button">Reconnect</button>
-              <button class="dbtn" id="btnHide" type="button">Hide &#8250;</button>
+            <button id="dockToggle" type="button" aria-label="Open menu">&#8249;</button>
+            <div id="dockPanel">
+              <button class="dockBtn" id="btnZoom" type="button">Zoom / Fit</button>
+              <button class="dockBtn" id="btnKbd" type="button">Keyboard</button>
+              <button class="dockBtn" id="btnRightClick" type="button">Right Click</button>
+              <button class="dockBtn" id="btnCad" type="button">Ctrl+Alt+Del</button>
+              <button class="dockBtn" id="btnReconnect" type="button">Reconnect</button>
+              <button class="dockBtn" id="btnHide" type="button">Hide &#8250;</button>
             </div>
           </div>
-          <input id="kbd" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
-          <script>
-          window.__syedReady = false;
-          window.__syedShowErr = function(msg) {
-            var s = document.getElementById('status');
-            var m = document.getElementById('statusMsg');
-            var e = document.getElementById('errBox');
-            var b = document.getElementById('retryBtn');
-            if (s) s.classList.remove('hide');
-            if (m) m.textContent = 'Connection issue';
-            if (e) { e.style.display = 'block'; e.textContent = String(msg || 'Unknown error'); }
-            if (b) { b.style.display = 'inline-block'; b.onclick = function() { location.reload(); }; }
-          };
-          window.addEventListener('error', function(ev) {
-            if (!window.__syedReady) window.__syedShowErr(ev.message || 'Script load error');
-          });
-          window.addEventListener('unhandledrejection', function(ev) {
-            if (!window.__syedReady) window.__syedShowErr((ev.reason && ev.reason.message) || ev.reason || 'Promise error');
-          });
-          window.__syedPwdPromise = fetch('./ws-config.json?t=' + Date.now(), { cache: 'no-store' })
-            .then(function(r) { if (!r.ok) throw new Error('Config HTTP ' + r.status); return r.json(); })
-            .then(function(d) { return d && d.p ? String(d.p) : ''; });
-          setTimeout(function() {
-            if (!window.__syedReady) window.__syedShowErr('Desktop viewer took too long to load. Tap Reconnect.');
-          }, 15000);
-          </script>
+          <div id="statusPill"></div>
+          <div id="overlay">
+            <div id="overlayTitle">Connecting to SYED RDP Desktop 2027...</div>
+            <div id="overlayMsg">Starting live stream...</div>
+            <button id="reconnectBtn" type="button">Reconnect</button>
+          </div>
+          <input id="kbdInput" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
           <script type="module">
-          import RFB from './core/rfb.js';
+          (function () {
+            var screenEl = document.getElementById('screen');
+            var frozenEl = document.getElementById('frozenFrame');
+            var touchLayer = document.getElementById('touchLayer');
+            var cursorEl = document.getElementById('cursor');
+            var dockWrap = document.getElementById('dockWrap');
+            var dockToggle = document.getElementById('dockToggle');
+            var statusPill = document.getElementById('statusPill');
+            var overlay = document.getElementById('overlay');
+            var overlayTitle = document.getElementById('overlayTitle');
+            var overlayMsg = document.getElementById('overlayMsg');
+            var reconnectBtn = document.getElementById('reconnectBtn');
+            var kbdInput = document.getElementById('kbdInput');
+            var RFBClass = null, rfb = null, wsPwd = '', scaleFit = true;
+            var connected = false, hasConnectedOnce = false, isManualDisconnect = false;
+            var retryCount = 0, maxRetries = 12, retryTimer = null, pillTimer = null, connectGen = 0;
+            var curX = Math.round(window.innerWidth * 0.5), curY = Math.round(window.innerHeight * 0.42), cursorVisible = false;
+            var activePointerId = null, startX = 0, startY = 0, lastX = 0, lastY = 0, startTime = 0;
+            var movedBeyondDeadzone = false, isDragging = false, dragArmed = false, lastTapTime = 0, longPressTimer = null, scrollYRem = 0, twoFingerLastY = null;
 
-          const screenEl = document.getElementById('screen');
-          const touchLayer = document.getElementById('touchLayer');
-          const cursorEl = document.getElementById('cursor');
-          const statusEl = document.getElementById('status');
-          const statusMsg = document.getElementById('statusMsg');
-          const errBox = document.getElementById('errBox');
-          const retryBtn = document.getElementById('retryBtn');
-          const dockWrap = document.getElementById('dockWrap');
-          const kbd = document.getElementById('kbd');
-
-          let rfb = null;
-          let wsPwd = '';
-          let zoomFit = true;
-          let curX = window.innerWidth / 2;
-          let curY = window.innerHeight / 2;
-          let touchMode = false;
-          let rightNext = false;
-          let activeId = null;
-          let startX = 0, startY = 0, lastX = 0, lastY = 0, downTime = 0, moved = false;
-          let reconnectTimer = null, retryCount = 0, manualClose = false;
-
-          function clearRecon() {
-            if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-          }
-
-          function showErr(msg) {
-            statusEl.classList.remove('hide');
-            statusMsg.textContent = 'Connection lost';
-            errBox.style.display = 'block';
-            errBox.textContent = msg;
-            retryBtn.style.display = 'inline-block';
-            retryBtn.onclick = () => { retryCount = 0; manualClose = false; connect(false); };
-          }
-
-          function placeCursor(x, y) {
-            curX = Math.max(0, Math.min(window.innerWidth - 1, x));
-            curY = Math.max(0, Math.min(window.innerHeight - 1, y));
-            cursorEl.style.left = curX + 'px';
-            cursorEl.style.top = curY + 'px';
-            if (touchMode) cursorEl.style.display = 'block';
-          }
-
-          function canvasEl() { return screenEl.querySelector('canvas'); }
-
-          function sendMove(x, y) {
-            const c = canvasEl();
-            if (!c) return;
-            c.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true, cancelable: true }));
-          }
-
-          function sendClick(x, y, button) {
-            const c = canvasEl();
-            if (!c) return;
-            const mask = button === 2 ? 2 : 1;
-            c.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true, cancelable: true }));
-            c.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button, buttons: mask, bubbles: true, cancelable: true }));
-            c.dispatchEvent(new MouseEvent('mouseup', { clientX: x, clientY: y, button, buttons: 0, bubbles: true, cancelable: true }));
-          }
-
-          function muteNativeCursor(inst) {
-            try {
-              const cur = inst && inst._cursor;
-              if (cur && !cur.__syedMuted) {
-                cur.__syedMuted = true;
-                if (typeof cur.change === 'function') cur.change = () => {};
-                if (typeof cur.move === 'function') cur.move = () => {};
-                if (cur._canvas) cur._canvas.style.display = 'none';
+            function showOverlay(t, m, b) {
+              overlayTitle.textContent = t || '';
+              overlayMsg.textContent = m || '';
+              overlayMsg.style.display = m ? 'block' : 'none';
+              reconnectBtn.style.display = b ? 'inline-block' : 'none';
+              overlay.classList.remove('hidden');
+            }
+            function hideOverlay() { overlay.classList.add('hidden'); reconnectBtn.style.display = 'none'; }
+            function showPill(m) { statusPill.textContent = m; statusPill.style.display = 'block'; }
+            function hidePill() { if (pillTimer) { clearTimeout(pillTimer); pillTimer = null; } statusPill.style.display = 'none'; }
+            function getCanvas() { return screenEl.querySelector('canvas'); }
+            function clampToCanvas(x, y) {
+              var c = getCanvas();
+              if (!c) return { x: Math.max(0, Math.min(window.innerWidth - 1, x)), y: Math.max(0, Math.min(window.innerHeight - 1, y)) };
+              var r = c.getBoundingClientRect();
+              if (r.width < 4 || r.height < 4) return { x: Math.max(0, Math.min(window.innerWidth - 1, x)), y: Math.max(0, Math.min(window.innerHeight - 1, y)) };
+              return { x: Math.max(r.left, Math.min(r.right - 1, x)), y: Math.max(r.top, Math.min(r.bottom - 1, y)) };
+            }
+            function updateCursorEl() {
+              cursorEl.style.transform = 'translate(' + Math.round(curX - 2) + 'px,' + Math.round(curY - 1) + 'px)';
+              if (cursorVisible) cursorEl.style.display = 'block';
+            }
+            function showCursor() { cursorVisible = true; var p = clampToCanvas(curX, curY); curX = p.x; curY = p.y; updateCursorEl(); }
+            function dispatchMouse(type, x, y, mask) {
+              var c = getCanvas();
+              if (!c) return;
+              var btn = mask === 2 ? 2 : (mask === 4 ? 1 : 0);
+              c.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: btn, buttons: mask }));
+            }
+            function sendMove(x, y, mask) {
+              var p = clampToCanvas(x, y); curX = p.x; curY = p.y; updateCursorEl();
+              if (connected) dispatchMouse('mousemove', curX, curY, mask || 0);
+            }
+            function sendClick(mask) {
+              if (!connected) return;
+              var p = clampToCanvas(curX, curY); curX = p.x; curY = p.y; updateCursorEl();
+              dispatchMouse('mousemove', curX, curY, 0);
+              dispatchMouse('mousedown', curX, curY, mask);
+              dispatchMouse('mouseup', curX, curY, 0);
+            }
+            function sendWheel(dy) {
+              var c = getCanvas();
+              if (!c || !connected) return;
+              c.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: curX, clientY: curY, deltaY: dy, deltaMode: 0 }));
+            }
+            function captureFrozenFrame() {
+              try {
+                var c = getCanvas();
+                if (c && c.width > 0 && c.height > 0) {
+                  var d = c.toDataURL('image/jpeg', 0.72);
+                  if (d && d.length > 64) { frozenEl.src = d; frozenEl.style.display = 'block'; }
+                }
+              } catch (e) {}
+            }
+            function clearFrozenFrame() { frozenEl.style.display = 'none'; frozenEl.removeAttribute('src'); }
+            function clearRetryTimer() { if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } }
+            function loadRFBModule() {
+              if (RFBClass) return Promise.resolve(RFBClass);
+              var tries = 0;
+              function attempt() {
+                tries++;
+                return import('./core/rfb.js').then(function (m) { RFBClass = m.default || m; return RFBClass; }).catch(function (err) {
+                  if (tries < 3) {
+                    showOverlay('Connecting to SYED RDP Desktop 2027...', 'Retrying viewer assets (' + tries + '/3)...', false);
+                    return new Promise(function (res) { setTimeout(res, 700 * tries); }).then(attempt);
+                  }
+                  throw err;
+                });
               }
-            } catch {}
-          }
-
-          function enableTouchMode() {
-            if (!touchMode) {
-              touchMode = true;
-              document.body.classList.add('touch-mode');
-              muteNativeCursor(rfb);
-              placeCursor(curX, curY);
+              return attempt();
             }
-          }
-
-          function scheduleReconnect() {
-            if (manualClose || reconnectTimer) return;
-            if (retryCount >= 8) {
-              showErr('Disconnected from server. Tap Reconnect.');
-              return;
+            function fetchConfig() {
+              if (wsPwd) return Promise.resolve(wsPwd);
+              return fetch('/ws-config.json?t=' + Date.now(), { cache: 'no-store' })
+                .then(function (r) { if (!r.ok) throw new Error('Config HTTP ' + r.status); return r.json(); })
+                .then(function (d) { wsPwd = (d && d.password) ? String(d.password) : ''; return wsPwd; });
             }
-            retryCount++;
-            const delay = Math.min(2000, 500 + retryCount * 200);
-            reconnectTimer = setTimeout(() => {
-              reconnectTimer = null;
-              connect(true);
-            }, delay);
-          }
-
-          async function connect(silent) {
-            clearRecon();
-            try { if (rfb) { const old = rfb; rfb = null; old.disconnect(); } } catch {}
-            if (!silent) {
-              statusEl.classList.remove('hide');
-              statusMsg.textContent = 'Connecting to SYED RDP Desktop 2027...';
+            function scheduleReconnect(reason) {
+              if (isManualDisconnect) return;
+              if (retryCount >= maxRetries) { hidePill(); clearFrozenFrame(); showOverlay('Connection lost', reason || 'Session closed. Tap Reconnect.', true); return; }
+              retryCount++;
+              var delay = Math.min(2500, 450 + retryCount * 220);
+              if (hasConnectedOnce) {
+                if (!pillTimer) pillTimer = setTimeout(function () { if (!connected) showPill('Reconnecting...'); }, 2200);
+              } else {
+                showOverlay('Connecting to SYED RDP Desktop 2027...', 'Retrying stream (' + retryCount + ')...', false);
+              }
+              clearRetryTimer();
+              retryTimer = setTimeout(function () { connectNow(false); }, delay);
             }
-            errBox.style.display = 'none';
-            retryBtn.style.display = 'none';
-            screenEl.innerHTML = '';
-
-            try {
-              if (!wsPwd) wsPwd = await window.__syedPwdPromise;
-            } catch (e) {
-              if (silent) { scheduleReconnect(); return; }
-              showErr(String(e && e.message || e));
-              return;
+            function destroyRfb() { if (rfb) { var old = rfb; rfb = null; try { old.disconnect(); } catch (e) {} } }
+            function connectNow(isUser) {
+              clearRetryTimer();
+              if (isUser) { retryCount = 0; isManualDisconnect = false; hidePill(); showOverlay('Connecting to SYED RDP Desktop 2027...', 'Reconnecting...', false); }
+              var myGen = ++connectGen;
+              if (hasConnectedOnce && !isUser) captureFrozenFrame();
+              destroyRfb();
+              connected = false;
+              Promise.all([loadRFBModule(), fetchConfig()]).then(function (res) {
+                if (myGen !== connectGen) return;
+                screenEl.innerHTML = '';
+                var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/websockify';
+                var inst = new res[0](screenEl, url, { credentials: { password: res[1] }, shared: true });
+                inst.scaleViewport = scaleFit;
+                inst.resizeSession = false;
+                inst.clipViewport = !scaleFit;
+                inst.showDotCursor = false;
+                inst.qualityLevel = 6;
+                inst.compressionLevel = 2;
+                inst.addEventListener('connect', function () {
+                  if (myGen !== connectGen) { try { inst.disconnect(); } catch (e) {} return; }
+                  connected = true; hasConnectedOnce = true; retryCount = 0;
+                  hidePill(); hideOverlay(); clearFrozenFrame(); showCursor();
+                });
+                inst.addEventListener('disconnect', function (ev) {
+                  if (myGen !== connectGen) return;
+                  connected = false;
+                  scheduleReconnect(ev && ev.detail && ev.detail.clean ? 'Session closed.' : 'Connection interrupted.');
+                });
+                inst.addEventListener('securityfailure', function () {
+                  if (myGen !== connectGen) return;
+                  connected = false; wsPwd = ''; scheduleReconnect('Authentication failed.');
+                });
+                rfb = inst;
+              }).catch(function (err) {
+                if (myGen !== connectGen) return;
+                scheduleReconnect((err && err.message) ? err.message : 'Unable to reach desktop.');
+              });
             }
-
-            const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-            const url = proto + location.host + '/websockify';
-            const inst = new RFB(screenEl, url, { credentials: { password: wsPwd }, wsProtocols: ['binary'] });
-            rfb = inst;
-            inst.background = '#000000';
-            inst.scaleViewport = zoomFit;
-            inst.resizeSession = false;
-            inst.clipViewport = false;
-            inst.qualityLevel = 6;
-            inst.compressionLevel = 2;
-            inst.focusOnClick = true;
-
-            inst.addEventListener('connect', () => {
-              if (rfb !== inst) return;
-              window.__syedReady = true;
-              retryCount = 0;
-              clearRecon();
-              statusEl.classList.add('hide');
-              if (touchMode) muteNativeCursor(inst);
+            function clearLongPress() { if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; } }
+            function resetGesture() {
+              clearLongPress();
+              if (isDragging && connected) dispatchMouse('mouseup', curX, curY, 0);
+              activePointerId = null; movedBeyondDeadzone = false; isDragging = false; dragArmed = false; scrollYRem = 0;
+            }
+            touchLayer.addEventListener('pointerdown', function (e) {
+              if (e.pointerType === 'mouse') { touchLayer.style.pointerEvents = 'none'; return; }
+              e.preventDefault(); showCursor();
+              if (!e.isPrimary) { clearLongPress(); return; }
+              if (activePointerId !== null && activePointerId !== e.pointerId) resetGesture();
+              try { touchLayer.setPointerCapture(e.pointerId); } catch (err) {}
+              activePointerId = e.pointerId; startX = lastX = e.clientX; startY = lastY = e.clientY;
+              startTime = Date.now(); movedBeyondDeadzone = false; isDragging = false;
+              dragArmed = (startTime - lastTapTime) <= 320;
+              clearLongPress();
+              longPressTimer = setTimeout(function () {
+                if (activePointerId === e.pointerId && !movedBeyondDeadzone && !isDragging) {
+                  movedBeyondDeadzone = true; sendClick(2); lastTapTime = 0;
+                }
+              }, 450);
+            }, { passive: false });
+            touchLayer.addEventListener('pointermove', function (e) {
+              if (e.pointerType === 'mouse' || activePointerId !== e.pointerId) return;
+              e.preventDefault();
+              if (!movedBeyondDeadzone) {
+                if (Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
+                movedBeyondDeadzone = true; clearLongPress();
+                if (dragArmed && connected) { isDragging = true; dispatchMouse('mousemove', curX, curY, 0); dispatchMouse('mousedown', curX, curY, 1); }
+                lastX = e.clientX; lastY = e.clientY; return;
+              }
+              var dx = e.clientX - lastX, dy = e.clientY - lastY;
+              lastX = e.clientX; lastY = e.clientY;
+              sendMove(curX + dx * 1.15, curY + dy * 1.15, isDragging ? 1 : 0);
+            }, { passive: false });
+            touchLayer.addEventListener('pointerup', function (e) {
+              if (e.pointerType === 'mouse' || activePointerId !== e.pointerId) return;
+              e.preventDefault(); clearLongPress();
+              if (isDragging) { if (connected) dispatchMouse('mouseup', curX, curY, 0); lastTapTime = 0; }
+              else if (!movedBeyondDeadzone) {
+                if (Date.now() - startTime >= 450) { sendClick(2); lastTapTime = 0; }
+                else { sendClick(1); lastTapTime = Date.now(); }
+              } else { lastTapTime = 0; }
+              resetGesture();
+            }, { passive: false });
+            touchLayer.addEventListener('pointercancel', function (e) { if (activePointerId === e.pointerId) resetGesture(); });
+            touchLayer.addEventListener('touchstart', function (e) {
+              if (e.touches.length === 2) { clearLongPress(); twoFingerLastY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5; }
+            }, { passive: true });
+            touchLayer.addEventListener('touchmove', function (e) {
+              if (e.touches.length === 2 && twoFingerLastY !== null) {
+                var mid = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+                scrollYRem += (twoFingerLastY - mid); twoFingerLastY = mid;
+                if (Math.abs(scrollYRem) >= 10) { sendWheel(scrollYRem * 3); scrollYRem = 0; }
+              }
+            }, { passive: true });
+            touchLayer.addEventListener('touchend', function (e) { if (e.touches.length < 2) twoFingerLastY = null; }, { passive: true });
+            dockToggle.addEventListener('click', function (e) { e.stopPropagation(); dockWrap.classList.add('open'); });
+            document.getElementById('btnHide').addEventListener('click', function (e) { e.stopPropagation(); dockWrap.classList.remove('open'); });
+            document.getElementById('btnZoom').addEventListener('click', function (e) {
+              e.stopPropagation(); scaleFit = !scaleFit;
+              if (rfb) { rfb.scaleViewport = scaleFit; rfb.clipViewport = !scaleFit; }
+              dockWrap.classList.remove('open');
             });
-            inst.addEventListener('disconnect', () => {
-              if (rfb !== inst || manualClose) return;
-              rfb = null;
-              scheduleReconnect();
+            document.getElementById('btnRightClick').addEventListener('click', function (e) { e.stopPropagation(); showCursor(); sendClick(2); dockWrap.classList.remove('open'); });
+            document.getElementById('btnCad').addEventListener('click', function (e) { e.stopPropagation(); if (rfb && connected) rfb.sendCtrlAltDel(); dockWrap.classList.remove('open'); });
+            document.getElementById('btnReconnect').addEventListener('click', function (e) { e.stopPropagation(); dockWrap.classList.remove('open'); connectNow(true); });
+            reconnectBtn.addEventListener('click', function (e) { e.stopPropagation(); connectNow(true); });
+            document.getElementById('btnKbd').addEventListener('click', function (e) { e.stopPropagation(); dockWrap.classList.remove('open'); kbdInput.value = ''; kbdInput.focus(); });
+            kbdInput.addEventListener('input', function () {
+              if (!rfb || !connected) return;
+              for (var i = 0; i < kbdInput.value.length; i++) { var ch = kbdInput.value.charCodeAt(i); rfb.sendKey(ch, '', true); rfb.sendKey(ch, '', false); }
+              kbdInput.value = '';
             });
-            inst.addEventListener('credentialsrequired', () => {
-              if (wsPwd) inst.sendCredentials({ password: wsPwd });
+            kbdInput.addEventListener('keydown', function (e) {
+              if (!rfb || !connected) return;
+              var map = { Backspace: [0xFF08, 'Backspace'], Enter: [0xFF0D, 'Enter'], Tab: [0xFF09, 'Tab'], Escape: [0xFF1B, 'Escape'], ArrowUp: [0xFF52, 'ArrowUp'], ArrowDown: [0xFF54, 'ArrowDown'], ArrowLeft: [0xFF51, 'ArrowLeft'], ArrowRight: [0xFF53, 'ArrowRight'], Delete: [0xFFFF, 'Delete'] };
+              var en = map[e.key];
+              if (en) { e.preventDefault(); rfb.sendKey(en[0], en[1], true); rfb.sendKey(en[0], en[1], false); }
             });
-          }
-
-          touchLayer.addEventListener('pointerdown', (e) => {
-            if (e.pointerType === 'mouse' && !touchMode) {
-              touchLayer.style.pointerEvents = 'none';
-              return;
-            }
-            enableTouchMode();
-            if (activeId !== null) return;
-            activeId = e.pointerId;
-            startX = lastX = e.clientX;
-            startY = lastY = e.clientY;
-            downTime = Date.now();
-            moved = false;
-            try { touchLayer.setPointerCapture(e.pointerId); } catch {}
-          });
-
-          touchLayer.addEventListener('pointermove', (e) => {
-            if (e.pointerId !== activeId) return;
-            const dx = e.clientX - lastX;
-            const dy = e.clientY - lastY;
-            lastX = e.clientX;
-            lastY = e.clientY;
-            if (!moved) {
-              if (Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
-              moved = true;
-            }
-            placeCursor(curX + dx * 1.15, curY + dy * 1.15);
-            sendMove(curX, curY);
-          });
-
-          touchLayer.addEventListener('pointerup', (e) => {
-            if (e.pointerId !== activeId) return;
-            activeId = null;
-            if (!moved) {
-              const held = (Date.now() - downTime) >= 450;
-              const btn = (held || rightNext) ? 2 : 0;
-              rightNext = false;
-              sendClick(curX, curY, btn);
-            }
-          });
-
-          touchLayer.addEventListener('pointercancel', () => { activeId = null; });
-
-          document.getElementById('dockTab').onclick = () => dockWrap.classList.add('open');
-          document.getElementById('btnHide').onclick = () => dockWrap.classList.remove('open');
-          document.getElementById('btnZoom').onclick = () => {
-            zoomFit = !zoomFit;
-            if (rfb) rfb.scaleViewport = zoomFit;
-            dockWrap.classList.remove('open');
-          };
-          document.getElementById('btnKbd').onclick = () => { kbd.focus(); dockWrap.classList.remove('open'); };
-          document.getElementById('btnRclick').onclick = () => {
-            rightNext = true;
-            if (touchMode) { rightNext = false; sendClick(curX, curY, 2); }
-            dockWrap.classList.remove('open');
-          };
-          document.getElementById('btnCad').onclick = () => { if (rfb) rfb.sendCtrlAltDel(); dockWrap.classList.remove('open'); };
-          document.getElementById('btnRecon').onclick = () => {
-            dockWrap.classList.remove('open');
-            retryCount = 0;
-            manualClose = false;
-            connect(false);
-          };
-
-          kbd.addEventListener('input', () => {
-            if (!rfb || !kbd.value) return;
-            for (const ch of kbd.value) rfb.sendKey(ch.charCodeAt(0), null);
-            kbd.value = '';
-          });
-          kbd.addEventListener('keydown', (e) => {
-            if (!rfb) return;
-            if (e.key === 'Backspace') { rfb.sendKey(0xff08, 'Backspace'); e.preventDefault(); }
-            else if (e.key === 'Enter') { rfb.sendKey(0xff0d, 'Enter'); e.preventDefault(); }
-            else if (e.key === 'Escape') { rfb.sendKey(0xff1b, 'Escape'); e.preventDefault(); }
-            else if (e.key === 'Tab') { rfb.sendKey(0xff09, 'Tab'); e.preventDefault(); }
-          });
-
-          window.addEventListener('pagehide', () => {
-            manualClose = true;
-            clearRecon();
-            try { if (rfb) { rfb.disconnect(); rfb = null; } } catch {}
-          });
-          window.addEventListener('pageshow', (e) => {
-            if (e.persisted) { manualClose = false; retryCount = 0; connect(false); }
-          });
-          window.addEventListener('resize', () => placeCursor(curX, curY));
-          connect(false);
+            window.addEventListener('pagehide', function () { clearRetryTimer(); destroyRfb(); connected = false; });
+            window.addEventListener('pageshow', function (ev) { if (ev.persisted && !connected) { retryCount = 0; connectNow(false); } });
+            document.addEventListener('visibilitychange', function () { if (!document.hidden && !connected && !isManualDisconnect && !retryTimer) { retryCount = 0; connectNow(false); } });
+            connectNow(false);
+          })();
           </script>
           </body>
           </html>
           '@
-          Set-Content -Path (Join-Path $novncDir 'viewer.html') -Value $viewerHtml -Encoding UTF8
-          $cfgJson = (@{ p = $vncSecret } | ConvertTo-Json -Compress)
-          Set-Content -Path (Join-Path $novncDir 'ws-config.json') -Value $cfgJson -Encoding ASCII
+          Set-Content -Path (Join-Path $workDir 'viewer.html') -Value $viewerHtml -Encoding UTF8
 
-          # Threaded HTTP/1.1 keep-alive + RAM gzip server + WebSocket->TightVNC bridge
           $bridgePy = @'
-          import base64, gzip, hashlib, mimetypes, os, select, socket, struct, sys, threading, time, traceback
-          from urllib.parse import unquote
-
-          HOST, PORT = "127.0.0.1", 6080
-          VNC_HOST, VNC_PORT = "127.0.0.1", 5900
+          import base64, gzip, hashlib, json, mimetypes, os, socket, struct, sys, threading, time, traceback, urllib.parse
+          HOST = os.environ.get("SYED_BRIDGE_HOST", "127.0.0.1")
+          PORT = int(os.environ.get("SYED_BRIDGE_PORT", "6080"))
+          VNC_HOST = os.environ.get("SYED_VNC_HOST", "127.0.0.1")
+          VNC_PORT = int(os.environ.get("SYED_VNC_PORT", "5900"))
+          WORK_DIR = os.environ.get("SYED_WORK_DIR", r"C:\syed-rdp")
+          WEB_ROOT = os.path.join(WORK_DIR, "novnc")
+          VIEWER_HTML_PATH = os.path.join(WORK_DIR, "viewer.html")
+          SECRET_PATH = os.path.join(WORK_DIR, "vnc-secret.txt")
+          LOG_PATH = os.path.join(WORK_DIR, "bridge.log")
           WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-          ROOT_DIR = r"C:\syed-rdp\novnc"
-          LOG_PATH = r"C:\syed-rdp\bridge.log"
           _log_lock = threading.Lock()
-
-          def log(msg):
-              try:
-                  with _log_lock:
-                      with open(LOG_PATH, "a", encoding="utf-8", errors="ignore") as f:
-                          f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
-              except Exception:
-                  pass
-
-          MIME_MAP = {
-              ".html": "text/html; charset=utf-8",
-              ".js": "application/javascript; charset=utf-8",
-              ".mjs": "application/javascript; charset=utf-8",
-              ".css": "text/css; charset=utf-8",
-              ".json": "application/json; charset=utf-8",
-              ".svg": "image/svg+xml",
-              ".png": "image/png",
-              ".ico": "image/x-icon",
-          }
-
-          CACHE = {}
-          def preload_cache():
-              base = os.path.abspath(ROOT_DIR)
-              for dp, _, files in os.walk(base):
-                  for fn in files:
-                      fp = os.path.join(dp, fn)
-                      rel = "/" + os.path.relpath(fp, base).replace("\\", "/")
-                      try:
-                          raw = open(fp, "rb").read()
-                      except Exception:
-                          continue
-                      ext = os.path.splitext(fn)[1].lower()
-                      ct = MIME_MAP.get(ext) or mimetypes.guess_type(fn)[0] or "application/octet-stream"
-                      gz = gzip.compress(raw, compresslevel=6) if ext in (".html", ".js", ".mjs", ".css", ".json", ".svg") else None
-                      etag = '"' + hashlib.md5(raw).hexdigest()[:16] + '"'
-                      imm = ext in (".js", ".mjs", ".css", ".png", ".svg")
-                      CACHE[rel] = (raw, gz, ct, etag, imm)
-              log(f"Cached {len(CACHE)} files in RAM")
-
-          def tune(sock):
-              try:
-                  sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
-                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
-              except Exception:
-                  pass
-
-          def ws_frame(op, payload):
-              n = len(payload)
-              b0 = 0x80 | (op & 0x0F)
-              if n < 126:
-                  return bytes([b0, n]) + payload
-              if n < 65536:
-                  return struct.pack("!BBH", b0, 126, n) + payload
-              return struct.pack("!BBQ", b0, 127, n) + payload
-
-          def unmask(data, mask):
-              if not data:
-                  return b""
-              out = bytearray(data)
-              m0, m1, m2, m3 = mask[0], mask[1], mask[2], mask[3]
-              out[0::4] = bytes(b ^ m0 for b in out[0::4])
-              out[1::4] = bytes(b ^ m1 for b in out[1::4])
-              out[2::4] = bytes(b ^ m2 for b in out[2::4])
-              out[3::4] = bytes(b ^ m3 for b in out[3::4])
-              return bytes(out)
-
+          _static_cache = {}
+          _viewer_raw = b""
+          _secret_cached = ""
+          MIME_OVERRIDES = {".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".woff2": "font/woff2", ".ico": "image/x-icon"}
+          def log_msg(msg):
+            try:
+              with _log_lock:
+                with open(LOG_PATH, "a", encoding="utf-8", errors="ignore") as f:
+                  f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
+            except Exception:
+              pass
+          def set_tcp_opts(sock, timeout=None):
+            for opt in ((socket.IPPROTO_TCP, socket.TCP_NODELAY, 1), (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)):
+              try: sock.setsockopt(*opt)
+              except Exception: pass
+            try: sock.settimeout(timeout)
+            except Exception: pass
+          def preload_assets():
+            global _viewer_raw, _secret_cached
+            try:
+              with open(SECRET_PATH, "r", encoding="utf-8", errors="ignore") as f: _secret_cached = f.read().strip()
+            except Exception: _secret_cached = ""
+            try:
+              with open(VIEWER_HTML_PATH, "rb") as f: _viewer_raw = f.read()
+            except Exception as exc:
+              log_msg(f"WARN viewer.html: {exc!r}")
+              _viewer_raw = b"<!doctype html><html><body style='background:#000;color:#fff'>Missing viewer.html</body></html>"
+            _static_cache.clear()
+            web_real = os.path.realpath(WEB_ROOT)
+            if not os.path.isdir(web_real): return
+            count = 0
+            for root, _dirs, files in os.walk(web_real):
+              for name in files:
+                full = os.path.join(root, name)
+                rel = os.path.relpath(full, web_real).replace("\\", "/")
+                ext = os.path.splitext(name)[1].lower()
+                ctype = MIME_OVERRIDES.get(ext) or (mimetypes.guess_type(name)[0] or "application/octet-stream")
+                try:
+                  with open(full, "rb") as f: raw = f.read()
+                except Exception: continue
+                gz = gzip.compress(raw, 6) if ext in (".js", ".mjs", ".css", ".html", ".json", ".svg") and len(raw) >= 512 else None
+                if gz is not None and len(gz) >= len(raw): gz = None
+                etag = f'W/"{len(raw)}-{hashlib.md5(raw).hexdigest()[:12]}"'
+                _static_cache["/" + rel] = (ctype, raw, gz, etag)
+                count += 1
+            log_msg(f"Preloaded {count} assets (viewer.html={len(_viewer_raw)}B)")
+          def read_http_request(conn, buf):
+            while b"\r\n\r\n" not in buf:
+              if len(buf) > 65536: return None
+              chunk = conn.recv(8192)
+              if not chunk: return None
+              buf.extend(chunk)
+            sep = buf.index(b"\r\n\r\n")
+            head = bytes(buf[:sep]).decode("latin1", errors="replace")
+            del buf[:sep + 4]
+            lines = head.split("\r\n")
+            parts = lines[0].split(" ") if lines else []
+            if len(parts) < 2: return None
+            method, raw_target = parts[0].upper(), parts[1]
+            version = parts[2].upper() if len(parts) >= 3 else "HTTP/1.1"
+            headers = {}
+            for line in lines[1:]:
+              if ":" in line:
+                k, v = line.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+            cl_raw = headers.get("content-length", "")
+            if cl_raw.isdigit():
+              cl = int(cl_raw)
+              if 0 < cl <= 1048576:
+                while len(buf) < cl:
+                  c = conn.recv(min(8192, cl - len(buf)))
+                  if not c: return None
+                  buf.extend(c)
+                del buf[:cl]
+            elif "chunked" in headers.get("transfer-encoding", "").lower():
+              headers["connection"] = "close"
+            return method, raw_target, version, headers
+          def send_http(conn, status, hdrs_in, body, is_head=False, keep_alive=False):
+            hdrs = [status] + [f"{k}: {v}" for k, v in hdrs_in] + [f"Content-Length: {len(body)}", f"Connection: {'keep-alive' if keep_alive else 'close'}"]
+            if keep_alive: hdrs.append("Keep-Alive: timeout=10, max=128")
+            raw_hdr = ("\r\n".join(hdrs) + "\r\n\r\n").encode("latin1")
+            conn.sendall(raw_hdr if (is_head or not body) else (raw_hdr + body))
+          def make_ws_frame(opcode, payload):
+            n, b0 = len(payload), 0x80 | (opcode & 0x0F)
+            if n < 126: return bytes([b0, n]) + payload
+            if n < 65536: return struct.pack("!BBH", b0, 126, n) + payload
+            return struct.pack("!BBQ", b0, 127, n) + payload
+          def unmask(buf, mask):
+            if not buf: return b""
+            out = bytearray(buf)
+            for i in range(4):
+              m = mask[i]
+              out[i::4] = bytes(b ^ m for b in out[i::4])
+            return bytes(out)
           def recv_exact(sock, buf, n):
-              while len(buf) < n:
-                  ck = sock.recv(max(n - len(buf), 4096))
-                  if not ck:
-                      return None
-                  buf.extend(ck)
-              out = bytes(buf[:n])
-              del buf[:n]
-              return out
-
-          def bridge_ws(cli, buf):
-              vnc = socket.create_connection((VNC_HOST, VNC_PORT), timeout=5.0)
-              tune(vnc)
-              cli.settimeout(None)
-              vnc.settimeout(None)
-              send_lock = threading.Lock()
-              stop = threading.Event()
-
-              def safe_ws_send(data):
-                  with send_lock:
-                      cli.sendall(data)
-
-              def ws_reader():
-                  try:
-                      while not stop.is_set():
-                          hdr = recv_exact(cli, buf, 2)
-                          if not hdr:
-                              break
-                          b1, b2 = hdr[0], hdr[1]
-                          op = b1 & 0x0F
-                          masked = (b2 & 0x80) != 0
-                          ln = b2 & 0x7F
-                          if ln == 126:
-                              ext = recv_exact(cli, buf, 2)
-                              if not ext:
-                                  break
-                              ln = struct.unpack("!H", ext)[0]
-                          elif ln == 127:
-                              ext = recv_exact(cli, buf, 8)
-                              if not ext:
-                                  break
-                              ln = struct.unpack("!Q", ext)[0]
-                          if ln > 16 * 1024 * 1024:
-                              break
-                          mk = recv_exact(cli, buf, 4) if masked else None
-                          if masked and not mk:
-                              break
-                          pl = recv_exact(cli, buf, ln) if ln else b""
-                          if ln and pl is None:
-                              break
-                          if mk and pl:
-                              pl = unmask(pl, mk)
-                          if op == 0x8:
-                              try:
-                                  safe_ws_send(b"\x88\x00")
-                              except Exception:
-                                  pass
-                              break
-                          if op == 0x9:
-                              safe_ws_send(ws_frame(0xA, pl))
-                              continue
-                          if op == 0xA:
-                              continue
-                          if op in (0x0, 0x1, 0x2) and pl:
-                              vnc.sendall(pl)
-                  except Exception as exc:
-                      log(f"ws_reader end: {exc!r}")
-                  finally:
-                      stop.set()
-
-              def ping_loop():
-                  while not stop.wait(15):
-                      try:
-                          safe_ws_send(b"\x89\x00")
-                      except Exception:
-                          stop.set()
-                          break
-
-              t_in = threading.Thread(target=ws_reader, daemon=True)
-              t_pg = threading.Thread(target=ping_loop, daemon=True)
-              t_in.start()
-              t_pg.start()
+            while len(buf) < n:
+              chunk = sock.recv(max(65536, n - len(buf)))
+              if not chunk: return None
+              buf.extend(chunk)
+            out = bytes(buf[:n]); del buf[:n]; return out
+          def read_ws_frame(sock, buf):
+            hdr = recv_exact(sock, buf, 2)
+            if hdr is None: return None
+            b1, b2 = hdr[0], hdr[1]
+            op, masked, ln = b1 & 0x0F, (b2 & 0x80) != 0, b2 & 0x7F
+            if ln == 126:
+              ext = recv_exact(sock, buf, 2)
+              if ext is None: return None
+              ln = struct.unpack("!H", ext)[0]
+            elif ln == 127:
+              ext = recv_exact(sock, buf, 8)
+              if ext is None: return None
+              ln = struct.unpack("!Q", ext)[0]
+            if ln > 16 * 1024 * 1024: raise ValueError("Frame too large")
+            mask = recv_exact(sock, buf, 4) if masked else None
+            if masked and mask is None: return None
+            pl = recv_exact(sock, buf, ln) if ln > 0 else b""
+            if pl is None: return None
+            return op, (unmask(pl, mask) if (mask is not None and pl) else pl)
+          def bridge_websocket(ws_sock, ws_buf, headers):
+            ws_key = headers.get("sec-websocket-key", "")
+            accept = base64.b64encode(hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
+            protos = [p.strip() for p in headers.get("sec-websocket-protocol", "").split(",") if p.strip()]
+            proto_hdr = "Sec-WebSocket-Protocol: binary\r\n" if "binary" in protos else ""
+            set_tcp_opts(ws_sock, timeout=None)
+            ws_sock.sendall((f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{proto_hdr}\r\n").encode("ascii"))
+            try:
+              vnc_sock = socket.create_connection((VNC_HOST, VNC_PORT), timeout=6.0)
+            except Exception as exc:
+              log_msg(f"VNC connect failed: {exc!r}")
+              try: ws_sock.sendall(b"\x88\x00")
+              except Exception: pass
+              return
+            set_tcp_opts(vnc_sock, timeout=None)
+            stop_ev = threading.Event()
+            send_lock = threading.Lock()
+            def ws_send(d):
+              with send_lock: ws_sock.sendall(d)
+            def close_both():
+              stop_ev.set()
+              for s in (vnc_sock, ws_sock):
+                try: s.shutdown(socket.SHUT_RDWR)
+                except Exception: pass
+                try: s.close()
+                except Exception: pass
+            def vnc_to_ws():
+              reason = "EOF"
               try:
-                  while not stop.is_set():
-                      r, _, _ = select.select([vnc], [], [], 1.0)
-                      if r:
-                          ck = vnc.recv(32768)
-                          if not ck:
-                              break
-                          safe_ws_send(ws_frame(0x2, ck))
-              except Exception as exc:
-                  log(f"vnc_reader end: {exc!r}")
+                while not stop_ev.is_set():
+                  data = vnc_sock.recv(65536)
+                  if not data: break
+                  ws_send(make_ws_frame(0x2, data))
+              except Exception as exc: reason = repr(exc)
               finally:
-                  stop.set()
-                  try:
-                      vnc.close()
-                  except Exception:
-                      pass
-
-          def send_resp(cli, status, ct, body, keep, extra="", head_only=False):
-              conn = "keep-alive" if keep else "close"
-              hdr = f"HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {len(body)}\r\nConnection: {conn}\r\n{extra}\r\n".encode("latin1")
-              cli.sendall(hdr if head_only else hdr + body)
-
-          def handle_conn(cli):
-              tune(cli)
-              cli.settimeout(65)
-              buf = bytearray()
-              try:
-                  while True:
-                      while b"\r\n\r\n" not in buf:
-                          ck = cli.recv(4096)
-                          if not ck:
-                              return
-                          buf.extend(ck)
-                          if len(buf) > 65536:
-                              return
-                      sep = buf.index(b"\r\n\r\n")
-                      raw_hdr = bytes(buf[:sep])
-                      del buf[:sep + 4]
-                      lines = raw_hdr.decode("latin1", errors="ignore").split("\r\n")
-                      parts = lines[0].split(" ") if lines else []
-                      if len(parts) < 2:
-                          return
-                      method, raw_path = parts[0].upper(), parts[1]
-                      head_only = (method == "HEAD")
-                      path = unquote(raw_path.split("?", 1)[0])
-                      hdrs = {}
-                      for ln in lines[1:]:
-                          if ":" in ln:
-                              k, v = ln.split(":", 1)
-                              hdrs[k.strip().lower()] = v.strip()
-                      keep = hdrs.get("connection", "").lower() != "close"
-
-                      ws_key = hdrs.get("sec-websocket-key")
-                      if ws_key and path.rstrip("/") in ("", "/websockify"):
-                          acc = base64.b64encode(hashlib.sha1((ws_key + WS_GUID).encode("ascii")).digest()).decode("ascii")
-                          protos = [p.strip() for p in hdrs.get("sec-websocket-protocol", "").split(",") if p.strip()]
-                          ph = "Sec-WebSocket-Protocol: binary\r\n" if "binary" in protos else ""
-                          resp = f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n{ph}\r\n"
-                          cli.sendall(resp.encode("ascii"))
-                          bridge_ws(cli, buf)
-                          return
-
-                      if path == "/healthz":
-                          send_resp(cli, "200 OK", "text/plain", b"ok", keep, "Cache-Control: no-store\r\n", head_only)
-                          if not keep:
-                              return
-                          continue
-
-                      if path == "/favicon.ico":
-                          cli.sendall(f"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n".encode("latin1"))
-                          if not keep:
-                              return
-                          continue
-
-                      if path in ("/", "/index.html"):
-                          path = "/viewer.html"
-                      entry = CACHE.get(path)
-                      if not entry:
-                          send_resp(cli, "404 Not Found", "text/plain", b"not found", keep, "", head_only)
-                          if not keep:
-                              return
-                          continue
-
-                      raw, gz, ct, etag, imm = entry
-                      cc = "public, max-age=31536000, immutable" if imm else "no-store, must-revalidate"
-                      if hdrs.get("if-none-match") == etag:
-                          cli.sendall(f"HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nCache-Control: {cc}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n".encode("latin1"))
-                          if not keep:
-                              return
-                          continue
-
-                      use_gz = gz is not None and "gzip" in hdrs.get("accept-encoding", "").lower()
-                      data = gz if use_gz else raw
-                      extra = f"ETag: {etag}\r\nCache-Control: {cc}\r\nVary: Accept-Encoding\r\n"
-                      if use_gz:
-                          extra += "Content-Encoding: gzip\r\n"
-                      send_resp(cli, "200 OK", ct, data, keep, extra, head_only)
-                      if not keep:
-                          return
-              except Exception:
-                  pass
-              finally:
-                  try:
-                      cli.close()
-                  except Exception:
-                      pass
-
+                if not stop_ev.is_set(): log_msg(f"vnc_reader end: {reason}")
+                close_both()
+            def ping_loop():
+              while not stop_ev.wait(12.0):
+                try: ws_send(b"\x89\x00")
+                except Exception as exc:
+                  if not stop_ev.is_set(): log_msg(f"ping_loop end: {exc!r}")
+                  close_both(); break
+            t_vnc = threading.Thread(target=vnc_to_ws, daemon=True)
+            t_ping = threading.Thread(target=ping_loop, daemon=True)
+            t_vnc.start(); t_ping.start()
+            ws_reason = "EOF"
+            try:
+              while not stop_ev.is_set():
+                fr = read_ws_frame(ws_sock, ws_buf)
+                if fr is None: break
+                op, pl = fr
+                if op == 0x8:
+                  ws_reason = "client_close"
+                  try: ws_send(b"\x88\x00")
+                  except Exception: pass
+                  break
+                if op == 0x9:
+                  try: ws_send(make_ws_frame(0xA, pl))
+                  except Exception: break
+                  continue
+                if op == 0xA: continue
+                if op in (0x0, 0x1, 0x2) and pl: vnc_sock.sendall(pl)
+            except Exception as exc: ws_reason = repr(exc)
+            finally:
+              if not stop_ev.is_set(): log_msg(f"ws_reader end: {ws_reason}")
+              close_both(); t_vnc.join(timeout=1.0)
+          def handle_client(conn):
+            set_tcp_opts(conn, timeout=10.0)
+            buf, reqs = bytearray(), 0
+            try:
+              while reqs < 128:
+                parsed = read_http_request(conn, buf)
+                if parsed is None: break
+                reqs += 1; t0 = time.monotonic()
+                method, raw_target, version, headers = parsed
+                is_head = (method == "HEAD")
+                path = urllib.parse.unquote(raw_target.split("?", 1)[0])
+                if not path.startswith("/"): path = "/" + path
+                ch = headers.get("connection", "").lower()
+                ka = ("keep-alive" in ch) if version == "HTTP/1.0" else ("close" not in ch)
+                if headers.get("sec-websocket-key") and path.rstrip("/") in ("", "/websockify", "/ws"):
+                  bridge_websocket(conn, buf, headers); return
+                if method not in ("GET", "HEAD", "OPTIONS"):
+                  send_http(conn, "HTTP/1.1 405 Method Not Allowed", [], b"", True, False); return
+                if method == "OPTIONS":
+                  send_http(conn, "HTTP/1.1 204 No Content", [], b"", True, ka)
+                  if not ka: return
+                  continue
+                if path == "/healthz":
+                  send_http(conn, "HTTP/1.1 200 OK", [("Content-Type", "text/plain; charset=utf-8"), ("Cache-Control", "no-store")], b"ok", is_head, False); return
+                if path == "/favicon.ico":
+                  send_http(conn, "HTTP/1.1 204 No Content", [("Cache-Control", "public, max-age=86400")], b"", True, ka)
+                  if not ka: return
+                  continue
+                if path == "/ws-config.json":
+                  send_http(conn, "HTTP/1.1 200 OK", [("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store, no-cache, must-revalidate")], json.dumps({"password": _secret_cached}).encode("utf-8"), is_head, ka)
+                  if not ka: return
+                  continue
+                if path in ("/", "/index.html", "/vnc.html"):
+                  send_http(conn, "HTTP/1.1 200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Cache-Control", "no-store, no-cache, must-revalidate"), ("X-Content-Type-Options", "nosniff")], _viewer_raw, is_head, ka)
+                  log_msg(f"HTTP {method} {path} 200 {len(_viewer_raw)}B {int((time.monotonic()-t0)*1000)}ms")
+                  if not ka: return
+                  continue
+                norm = os.path.normpath(path).replace("\\", "/")
+                if ".." in norm.split("/"):
+                  send_http(conn, "HTTP/1.1 404 Not Found", [], b"", True, False); return
+                item = _static_cache.get(path) or _static_cache.get(norm)
+                if item is None:
+                  send_http(conn, "HTTP/1.1 404 Not Found", [("Content-Type", "text/plain"), ("Cache-Control", "no-store")], b"not found", is_head, ka)
+                  if not ka: return
+                  continue
+                ctype, raw, gz, etag = item
+                if headers.get("if-none-match") and etag in headers["if-none-match"]:
+                  send_http(conn, "HTTP/1.1 304 Not Modified", [("ETag", etag), ("Cache-Control", "public, max-age=86400, immutable")], b"", True, ka)
+                elif gz is not None and "gzip" in headers.get("accept-encoding", "").lower():
+                  send_http(conn, "HTTP/1.1 200 OK", [("Content-Type", ctype), ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"), ("ETag", etag), ("Cache-Control", "public, max-age=86400, immutable")], gz, is_head, ka)
+                else:
+                  send_http(conn, "HTTP/1.1 200 OK", [("Content-Type", ctype), ("Vary", "Accept-Encoding"), ("ETag", etag), ("Cache-Control", "public, max-age=86400, immutable")], raw, is_head, ka)
+                if not ka: return
+            except (socket.timeout, ConnectionResetError, BrokenPipeError): pass
+            except Exception as exc: log_msg(f"handle_client err: {exc!r}")
+            finally:
+              try: conn.close()
+              except Exception: pass
           def main():
-              preload_cache()
-              srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-              srv.bind((HOST, PORT))
-              srv.listen(128)
-              log(f"Threaded bridge ready on {HOST}:{PORT}")
-              while True:
-                  cli, _ = srv.accept()
-                  threading.Thread(target=handle_conn, args=(cli,), daemon=True).start()
-
-          if __name__ == "__main__":
+            preload_assets()
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind((HOST, PORT)); srv.listen(128)
+            log_msg(f"Threaded bridge on {HOST}:{PORT} -> {VNC_HOST}:{VNC_PORT}")
+            while True:
               try:
-                  main()
-              except Exception:
-                  log("FATAL:\n" + traceback.format_exc())
-                  sys.exit(1)
+                conn, _ = srv.accept()
+                threading.Thread(target=handle_client, args=(conn,), daemon=True).start()
+              except Exception as exc:
+                log_msg(f"accept err: {exc!r}"); time.sleep(0.05)
+          if __name__ == "__main__":
+            try: main()
+            except Exception:
+              log_msg("FATAL:\n" + traceback.format_exc()); sys.exit(1)
           '@
           Set-Content -Path (Join-Path $workDir 'win-ws-bridge.py') -Value $bridgePy -Encoding UTF8
 
-          # Chunked-safe /healthz + WS->RFB handshake probe (via DoH for public hosts)
           $probePy = @'
-          import base64, json, os, socket, ssl, struct, sys, time, urllib.parse, urllib.request
-
-          host = sys.argv[1].strip() if len(sys.argv) > 1 else "127.0.0.1"
+          import base64, gzip, json, os, socket, ssl, struct, sys, time, urllib.parse, urllib.request
+          host = sys.argv[1].strip()
           is_local = host in ("127.0.0.1", "localhost")
-          port = 6080 if is_local else 443
-
-          def resolve_ips(hn):
-              if is_local:
-                  return ["127.0.0.1"]
-              ips, seen = [], set()
-              qname = urllib.parse.quote("trycloudflare.com" if hn.lower().endswith(".trycloudflare.com") else hn)
-              for url in (f"https://1.1.1.1/dns-query?name={qname}&type=A", f"https://dns.google/resolve?name={qname}&type=A"):
-                  try:
-                      req = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "syed-rdp/1.0"})
-                      with urllib.request.urlopen(req, timeout=3.0) as r:
-                          data = json.loads(r.read().decode("utf-8", errors="ignore"))
-                      for ans in data.get("Answer") or []:
-                          if ans.get("type") == 1:
-                              ip = str(ans.get("data") or "").strip()
-                              if ip and ip not in seen:
-                                  seen.add(ip); ips.append(ip)
-                      if ips:
-                          return ips
-                  except Exception:
-                      pass
+          port = int(sys.argv[2]) if len(sys.argv) >= 3 else (6080 if is_local else 443)
+          def resolve_ipv4(hostname):
+            if is_local: return ["127.0.0.1"]
+            ips, seen = [], set()
+            q = urllib.parse.quote(hostname)
+            for u in (f"https://1.1.1.1/dns-query?name={q}&type=A", f"https://dns.google/resolve?name={q}&type=A"):
               try:
-                  for info in socket.getaddrinfo(hn, 443, socket.AF_INET, socket.SOCK_STREAM):
-                      ip = info[4][0]
-                      if ip not in seen:
-                          seen.add(ip); ips.append(ip)
-              except Exception:
-                  pass
-              if hn.lower().endswith(".trycloudflare.com") and not ips:
-                  return ["104.16.230.132", "104.16.231.132"]
-              return ips
-
-          def open_sock(ip):
-              raw = socket.create_connection((ip, port), timeout=5.0)
-              raw.settimeout(5.0)
-              if is_local:
-                  return raw
-              ctx = ssl.create_default_context()
-              return ctx.wrap_socket(raw, server_hostname=host)
-
+                req = urllib.request.Request(u, headers={"Accept": "application/dns-json", "User-Agent": "syed-rdp-probe/1.0"})
+                with urllib.request.urlopen(req, timeout=3.0) as r: d = json.loads(r.read().decode("utf-8", errors="ignore"))
+                for a in d.get("Answer") or []:
+                  if a.get("type") == 1:
+                    ip = str(a.get("data") or "").strip()
+                    if ip and ip not in seen: seen.add(ip); ips.append(ip)
+                if ips: return ips
+              except Exception: pass
+            try:
+              for info in socket.getaddrinfo(hostname, 443, socket.AF_INET, socket.SOCK_STREAM):
+                ip = info[4][0]
+                if ip and ip not in seen: seen.add(ip); ips.append(ip)
+            except Exception: pass
+            return ips
+          def make_sock(ip):
+            raw = socket.create_connection((ip, port), timeout=5.0); raw.settimeout(5.0)
+            if is_local: return raw
+            s = ssl.create_default_context().wrap_socket(raw, server_hostname=host); s.settimeout(5.0); return s
           def dechunk(data):
-              out, i, n = bytearray(), 0, len(data)
-              while i < n:
-                  j = data.find(b"\r\n", i)
-                  if j < 0:
-                      break
-                  size_line = data[i:j].split(b";", 1)[0].strip()
-                  try:
-                      sz = int(size_line, 16)
-                  except ValueError:
-                      break
-                  if sz == 0:
-                      break
-                  out.extend(data[j + 2:j + 2 + sz])
-                  i = j + 2 + sz + 2
-              return bytes(out)
-
-          def recv_exact(s, buf, n):
-              while len(buf) < n:
-                  ck = s.recv(max(n - len(buf), 1024))
-                  if not ck:
-                      raise RuntimeError("EOF")
-                  buf.extend(ck)
-              out = bytes(buf[:n]); del buf[:n]
-              return out
-
-          def ws_read(s, buf):
-              b1, b2 = recv_exact(s, buf, 2)
-              ln = b2 & 0x7F
-              if ln == 126:
-                  ln = struct.unpack("!H", recv_exact(s, buf, 2))[0]
-              elif ln == 127:
-                  ln = struct.unpack("!Q", recv_exact(s, buf, 8))[0]
-              return (b1 & 0x0F), recv_exact(s, buf, ln)
-
-          def ws_send(s, op, data):
-              mk = os.urandom(4); n = len(data)
-              hdr = bytes([0x80 | op, 0x80 | n]) if n < 126 else struct.pack("!BBH", 0x80 | op, 0xFE, n)
-              s.sendall(hdr + mk + bytes(data[i] ^ mk[i % 4] for i in range(n)))
-
-          def test_ip(ip):
-              t0 = time.monotonic()
-              host_hdr = f"{host}:{port}" if is_local else host
-              s = open_sock(ip)
-              try:
-                  s.sendall(f"GET /healthz HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n".encode("ascii"))
-                  data = bytearray()
-                  while True:
-                      ck = s.recv(4096)
-                      if not ck:
-                          break
-                      data.extend(ck)
-                  sep = data.index(b"\r\n\r\n")
-                  hdr = bytes(data[:sep]).decode("latin1", errors="ignore")
-                  body = bytes(data[sep + 4:])
-                  first = hdr.split("\r\n", 1)[0]
-                  if "200 " not in first:
-                      raise RuntimeError(f"HTTP /healthz failed: {first}")
-                  if "transfer-encoding: chunked" in hdr.lower():
-                      body = dechunk(body)
-                  if b"ok" not in body:
-                      raise RuntimeError("Unexpected /healthz body")
-              finally:
-                  s.close()
-
-              s = open_sock(ip)
-              try:
-                  key = base64.b64encode(os.urandom(16)).decode("ascii")
-                  req = (
-                      "GET /websockify HTTP/1.1\r\n"
-                      f"Host: {host_hdr}\r\n"
-                      "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
-                      "Sec-WebSocket-Protocol: binary\r\n\r\n"
-                  ).encode("ascii")
-                  s.sendall(req)
-                  buf = bytearray()
-                  while b"\r\n\r\n" not in buf:
-                      c = s.recv(1024)
-                      if not c:
-                          raise RuntimeError("No WS response")
-                      buf.extend(c)
-                  sep = buf.index(b"\r\n\r\n")
-                  hdr = bytes(buf[:sep]); del buf[:sep + 4]
-                  ws_line = hdr.split(b"\r\n", 1)[0]
-                  if b"101 " not in ws_line:
-                      raise RuntimeError(f"WS upgrade failed: {ws_line!r}")
-                  banner = b""
-                  while len(banner) < 12:
-                      op, pl = ws_read(s, buf)
-                      if op == 0x9:
-                          ws_send(s, 0xA, pl); continue
-                      banner += pl
-                  if not banner.startswith(b"RFB "):
-                      raise RuntimeError(f"Bad RFB banner: {banner!r}")
-                  ws_send(s, 0x2, b"RFB 003.008\n")
-                  sec = b""
-                  while len(sec) < 2:
-                      op, pl = ws_read(s, buf)
-                      if op == 0x9:
-                          ws_send(s, 0xA, pl); continue
-                      sec += pl
-                  if sec[0] < 1:
-                      raise RuntimeError("Empty RFB security types")
-              finally:
-                  s.close()
-              return int((time.monotonic() - t0) * 1000)
-
-          ips = resolve_ips(host)
-          if not ips:
-              print(f"Probe failed: no IPs for {host}", file=sys.stderr)
-              sys.exit(1)
-          last = None
+            out, pos = bytearray(), 0
+            while pos < len(data):
+              rn = data.find(b"\r\n", pos)
+              if rn < 0: break
+              try: sz = int(data[pos:rn].split(b";", 1)[0].strip(), 16)
+              except Exception: break
+              pos = rn + 2
+              if sz == 0: break
+              out.extend(data[pos:pos + sz]); pos += sz + 2
+            return bytes(out)
+          def http_get(ip, path):
+            s = make_sock(ip)
+            try:
+              hh = f"{host}:{port}" if is_local else host
+              s.sendall((f"GET {path} HTTP/1.1\r\nHost: {hh}\r\nAccept-Encoding: identity\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n").encode("ascii"))
+              data = bytearray()
+              while len(data) < 262144:
+                try: c = s.recv(16384)
+                except socket.timeout: break
+                if not c: break
+                data.extend(c)
+              if b"\r\n\r\n" not in data: raise RuntimeError(f"Incomplete HTTP on {path}")
+              sep = data.index(b"\r\n\r\n")
+              hdr = bytes(data[:sep]).decode("latin1", errors="ignore")
+              body = bytes(data[sep + 4:])
+              sl = hdr.split("\r\n", 1)[0]
+              if " 200 " not in sl: raise RuntimeError(f"{path} -> {sl!r}")
+              hl = hdr.lower()
+              if "transfer-encoding: chunked" in hl: body = dechunk(body)
+              if "content-encoding: gzip" in hl: body = gzip.decompress(body)
+              return body
+            finally:
+              try: s.close()
+              except Exception: pass
+          def rd_exact(s, buf, n):
+            while len(buf) < n:
+              c = s.recv(max(n - len(buf), 1024))
+              if not c: raise RuntimeError("EOF")
+              buf.extend(c)
+            out = bytes(buf[:n]); del buf[:n]; return out
+          def ws_check(ip):
+            s = make_sock(ip)
+            try:
+              hh = f"{host}:{port}" if is_local else host
+              key = base64.b64encode(os.urandom(16)).decode("ascii")
+              s.sendall((f"GET /websockify HTTP/1.1\r\nHost: {hh}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode("ascii"))
+              buf = bytearray()
+              while b"\r\n\r\n" not in buf:
+                c = s.recv(1024)
+                if not c: raise RuntimeError("No WS response")
+                buf.extend(c)
+              sep = buf.index(b"\r\n\r\n")
+              hdr = bytes(buf[:sep]); del buf[:sep + 4]
+              ws_line = hdr.split(b"\r\n", 1)[0]
+              if b"101 " not in ws_line: raise RuntimeError(f"WS failed: {ws_line!r}")
+              banner = b""
+              while len(banner) < 12:
+                b1, b2 = rd_exact(s, buf, 2)
+                ln = b2 & 0x7F
+                if ln == 126: ln = struct.unpack("!H", rd_exact(s, buf, 2))[0]
+                elif ln == 127: ln = struct.unpack("!Q", rd_exact(s, buf, 8))[0]
+                pl = rd_exact(s, buf, ln)
+                if (b1 & 0x0F) == 0x8: raise RuntimeError("WS closed")
+                if (b1 & 0x0F) == 0x9: continue
+                banner += pl
+              if not banner.startswith(b"RFB "): raise RuntimeError(f"Bad RFB: {banner!r}")
+            finally:
+              try: s.close()
+              except Exception: pass
+          t0 = time.monotonic()
+          ips = resolve_ipv4(host)
+          if not ips: print(f"FAIL DNS {host}", file=sys.stderr); sys.exit(1)
+          last_err = None
           for ip in ips[:2]:
-              try:
-                  ms = test_ip(ip)
-                  print(f"OK {host} ({ip}) in {ms}ms")
-                  sys.exit(0)
-              except Exception as exc:
-                  last = exc
-          print(f"Probe failed for {host}: {last}", file=sys.stderr)
-          sys.exit(1)
+            try:
+              if http_get(ip, "/healthz").strip() != b"ok": raise RuntimeError("Bad /healthz")
+              html = http_get(ip, "/")
+              if b"SYED RDP Desktop 2027" not in html: raise RuntimeError("GET / missing title")
+              ws_check(ip)
+              print(f"OK {host} ({ip}) in {int((time.monotonic()-t0)*1000)}ms html={len(html)}B")
+              sys.exit(0)
+            except Exception as exc: last_err = exc
+          print(f"FAIL {host}: {last_err}", file=sys.stderr); sys.exit(1)
           '@
           Set-Content -Path (Join-Path $workDir 'probe_tunnel.py') -Value $probePy -Encoding UTF8
 
-          Write-Host "Downloading cloudflared..."
-          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile (Join-Path $workDir 'cloudflared.exe') -UseBasicParsing
-          Hide-RunnerAndPopups
-          Write-Host "Setup complete ($($deskW)x$($deskH))."
+          Write-Host 'Downloading cloudflared...'
+          $cfExe = Join-Path $workDir 'cloudflared.exe'
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cfExe -UseBasicParsing -TimeoutSec 60
+
+          Minimize-RunnerWindow
+          Write-Host 'Windows desktop setup complete.'
 
       - name: Start Tunnel & Keep Live (6 Hours)
         shell: pwsh
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          CF_PUBLIC_URL: ${{ secrets.PUBLIC_URL }}
+          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
+          NGROK_DOMAIN: ${{ secrets.NGROK_DOMAIN }}
         run: |
           $ErrorActionPreference = 'Continue'
           $workDir = 'C:\syed-rdp'
           $bridgePy = Join-Path $workDir 'win-ws-bridge.py'
-          $probePy = Join-Path $workDir 'probe_tunnel.py'
           $bridgePidFile = Join-Path $workDir 'bridge.pid'
+          $bridgeLog = Join-Path $workDir 'bridge.log'
           $cfExe = Join-Path $workDir 'cloudflared.exe'
           $cfLog = Join-Path $workDir 'cloudflared.log'
           $cfPidFile = Join-Path $workDir 'cloudflared.pid'
-          $swapFlag = Join-Path $workDir 'icons-swapped.flag'
-          $swapPs1 = Join-Path $workDir 'swap-icons.ps1'
+          $ngrokExe = Join-Path $workDir 'ngrok.exe'
+          $ngrokPidFile = Join-Path $workDir 'ngrok.pid'
+          $ngrokLog = Join-Path $workDir 'ngrok.log'
+          $probePy = Join-Path $workDir 'probe_tunnel.py'
           $pyExe = (Get-Command python -ErrorAction Stop).Source
 
           function Read-SharedText([string]$Path) {
             if (-not (Test-Path $Path)) { return '' }
-            $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
-            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+            $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
             try {
               $sr = New-Object System.IO.StreamReader($fs)
               try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
-            } finally {
-              $fs.Dispose()
+            } finally { $fs.Dispose() }
+          }
+          function Start-DetachedHidden([string]$CommandLine) {
+            $startup = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+            $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $CommandLine; CurrentDirectory = $workDir; ProcessStartupInformation = $startup }
+            if ($res.ReturnValue -ne 0 -or -not $res.ProcessId) { throw "Failed to launch detached process." }
+            return [int]$res.ProcessId
+          }
+          function Stop-PidFile([string]$PidFile) {
+            if (Test-Path $PidFile) {
+              $oldId = (Get-Content -Path $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+              if ($oldId -match '^\d+$') { Stop-Process -Id ([int]$oldId) -Force -ErrorAction SilentlyContinue }
+              Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
             }
           }
-
           function Read-PidFile([string]$Path) {
             if (-not (Test-Path $Path)) { return $null }
-            $v = Get-Content -Path $Path -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($v -match '^\d+$') { return [int]$v }
+            $raw = (Get-Content -Path $Path -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ($raw -match '^\d+$') { return [int]$raw }
             return $null
           }
-
-          function Stop-PidFile([string]$Path) {
-            $id = Read-PidFile $Path
-            if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
-            Remove-Item $Path -Force -ErrorAction SilentlyContinue
-          }
-
-          function Start-Detached([string]$Cmd) {
-            $su = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
-            $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-              CommandLine = $Cmd; CurrentDirectory = $workDir; ProcessStartupInformation = $su
-            }
-            if ($r.ReturnValue -eq 0 -and $r.ProcessId) { return [int]$r.ProcessId }
-            return $null
-          }
-
           function Hide-WindowsAndPopups {
             try {
-              if (-not ('SyedWin.Hide' -as [type])) {
-                Add-Type -Namespace SyedWin -Name Hide -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr hWnd, int nCmdShow); [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr FindWindow(string c, string w); [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hWnd, uint m, System.IntPtr w, System.IntPtr l);'
+              if (-not ('SyedWin.Dlg' -as [type])) {
+                Add-Type -Namespace SyedWin -Name Dlg -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr hWnd, int nCmdShow); [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr FindWindow(string lpClassName, string lpWindowName); [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, System.IntPtr lParam);'
               }
               Get-Process | Where-Object {
                 $_.MainWindowHandle -ne [IntPtr]::Zero -and (
-                  $_.MainWindowTitle -match 'GitHub|hosted-compute|Runner|Host|ProgramData' -or
+                  $_.MainWindowTitle -match 'GitHub|hosted-compute|Runner|Host|Windows Cloud Desktop|ProgramData' -or
                   $_.ProcessName -in @('WindowsTerminal', 'OpenConsole')
                 )
-              } | ForEach-Object {
-                [SyedWin.Hide]::ShowWindowAsync($_.MainWindowHandle, 0) | Out-Null
-              }
+              } | ForEach-Object { [SyedWin.Dlg]::ShowWindowAsync($_.MainWindowHandle, 0) | Out-Null }
               Get-Process -Name 'SystemPropertiesPerformance', 'SystemPropertiesAdvanced', 'SystemPropertiesComputerName' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-              foreach ($t in @('System Properties', 'Performance Options')) {
-                $h = [SyedWin.Hide]::FindWindow('#32770', $t)
-                if ($h -ne [IntPtr]::Zero) {
-                  [SyedWin.Hide]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-                }
+              foreach ($dlgTitle in @('System Properties', 'Performance Options')) {
+                $h = [SyedWin.Dlg]::FindWindow('#32770', $dlgTitle)
+                if ($h -ne [IntPtr]::Zero) { [SyedWin.Dlg]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
               }
             } catch {}
           }
 
-          function Start-Bridge {
-            Stop-PidFile $bridgePidFile
-            $pidNum = Start-Detached ('"' + $pyExe + '" "' + $bridgePy + '"')
-            if ($pidNum) { Set-Content -Path $bridgePidFile -Value $pidNum -NoNewline -Encoding ASCII }
-            for ($i = 0; $i -lt 20; $i++) {
-              Start-Sleep -Seconds 1
-              $out = python $probePy '127.0.0.1' 2>&1
-              if ($LASTEXITCODE -eq 0) {
-                Write-Host "Local bridge verified: $out"
-                return $true
-              }
+          Hide-WindowsAndPopups
+
+          $rfbOk = $false
+          try {
+            $vc = New-Object System.Net.Sockets.TcpClient
+            $vc.ReceiveTimeout = 5000
+            $vc.Connect('127.0.0.1', 5900)
+            $buf = New-Object byte[] 12
+            $rd = 0
+            while ($rd -lt 12) {
+              $n = $vc.GetStream().Read($buf, $rd, 12 - $rd)
+              if ($n -le 0) { break }
+              $rd += $n
             }
-            return $false
+            $banner = [System.Text.Encoding]::ASCII.GetString($buf, 0, $rd).Trim()
+            $vc.Dispose()
+            if ($banner.StartsWith('RFB ')) { $rfbOk = $true }
+          } catch {}
+          if (-not $rfbOk) {
+            Restart-Service -Name 'tvnserver' -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
           }
 
-          function Start-Tunnel {
-            $lastHost = $null
-            for ($a = 1; $a -le 3; $a++) {
+          Stop-PidFile $bridgePidFile
+          Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -match 'python' -and $_.CommandLine -match 'win-ws-bridge\.py'
+          } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Remove-Item $bridgeLog -Force -ErrorAction SilentlyContinue
+
+          $bridgeCmd = '"' + $pyExe + '" "' + $bridgePy + '"'
+          $bridgePid = Start-DetachedHidden -CommandLine $bridgeCmd
+          Set-Content -Path $bridgePidFile -Value $bridgePid -NoNewline -Encoding ASCII
+
+          $localOk = $false
+          for ($lp = 0; $lp -lt 15; $lp++) {
+            Start-Sleep -Seconds 1
+            $out = & $pyExe $probePy '127.0.0.1' '6080' 2>&1
+            if ($LASTEXITCODE -eq 0) { Write-Host "Local bridge verified: $out"; $localOk = $true; break }
+          }
+          if (-not $localOk) {
+            Write-Host "Bridge log: $(Read-SharedText $bridgeLog)"
+            throw "Local bridge failed verification on 127.0.0.1:6080."
+          }
+
+          $mode = 'quick'
+          $liveUrl = ''
+          $tunnelHost = ''
+          $cfToken = if ($env:CF_TOKEN) { $env:CF_TOKEN.Trim() } else { '' }
+          $ngrokToken = if ($env:NGROK_AUTHTOKEN) { $env:NGROK_AUTHTOKEN.Trim() } else { '' }
+          $ngrokDomain = if ($env:NGROK_DOMAIN) { $env:NGROK_DOMAIN.Trim().Replace('https://', '').Replace('http://', '').TrimEnd('/') } else { '' }
+
+          if ($cfToken) {
+            $mode = 'cf-named'
+            Write-Output "::add-mask::$cfToken"
+            Stop-PidFile $cfPidFile
+            Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+            $cfCmd = '"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 run --token ' + $cfToken + ' --logfile "' + $cfLog + '"'
+            $cfPid = Start-DetachedHidden -CommandLine $cfCmd
+            Set-Content -Path $cfPidFile -Value $cfPid -NoNewline -Encoding ASCII
+            Start-Sleep -Seconds 4
+            $liveUrl = if ($env:CF_PUBLIC_URL) { $env:CF_PUBLIC_URL.Trim() } else { 'Configured Cloudflare Named Tunnel URL (fixed permanent link)' }
+            Write-Host "Permanent Cloudflare Named Tunnel started (PID $cfPid)."
+          } elseif ($ngrokToken -and $ngrokDomain) {
+            $mode = 'ngrok'
+            Write-Output "::add-mask::$ngrokToken"
+            Write-Host "Downloading ngrok for permanent fixed domain: $ngrokDomain"
+            $ngrokZip = Join-Path $workDir 'ngrok.zip'
+            Invoke-WebRequest -Uri 'https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-windows-amd64.zip' -OutFile $ngrokZip -UseBasicParsing -TimeoutSec 60
+            Expand-Archive -Path $ngrokZip -DestinationPath $workDir -Force
+            & $ngrokExe config add-authtoken $ngrokToken | Out-Null
+            Stop-PidFile $ngrokPidFile
+            Remove-Item $ngrokLog -Force -ErrorAction SilentlyContinue
+            $ngCmd = '"' + $ngrokExe + '" http --url=' + $ngrokDomain + ' 6080 --log "' + $ngrokLog + '"'
+            $ngPid = Start-DetachedHidden -CommandLine $ngCmd
+            Set-Content -Path $ngrokPidFile -Value $ngPid -NoNewline -Encoding ASCII
+            Start-Sleep -Seconds 4
+            $liveUrl = 'https://' + $ngrokDomain
+            Write-Host "Permanent ngrok static domain tunnel started: $liveUrl"
+          } else {
+            $mode = 'quick'
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
               Stop-PidFile $cfPidFile
               Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-              $cmd = '"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"'
-              $cp = Start-Detached $cmd
-              if (-not $cp) { continue }
-              Set-Content -Path $cfPidFile -Value $cp -NoNewline -Encoding ASCII
-              $hostName = $null
-              $reg = $false
-              for ($i = 0; $i -lt 50; $i++) {
+              $cfCmd = '"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"'
+              $cfPid = Start-DetachedHidden -CommandLine $cfCmd
+              Set-Content -Path $cfPidFile -Value $cfPid -NoNewline -Encoding ASCII
+
+              $candidate = ''
+              $registered = $false
+              for ($i = 0; $i -lt 45; $i++) {
                 Start-Sleep -Seconds 1
-                $txt = Read-SharedText $cfLog
-                if ($txt -match 'https://([a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') { $hostName = $Matches[1] }
-                if ($txt -match 'Registered tunnel connection') { $reg = $true }
-                if ($hostName -and $reg) { break }
-                if (-not (Get-Process -Id $cp -ErrorAction SilentlyContinue)) { break }
-              }
-              if ($hostName) {
-                $lastHost = $hostName
-                Write-Host "Tunnel created (registered=$reg): $hostName"
-                for ($p = 1; $p -le 4; $p++) {
-                  $res = python $probePy $hostName 2>&1
-                  if ($LASTEXITCODE -eq 0) {
-                    Write-Host "Public warm-up OK: $res"
-                    return "https://$hostName"
-                  }
-                  Start-Sleep -Seconds 2
+                $logText = Read-SharedText $cfLog
+                if ($logText -match 'https://([a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') {
+                  $candidate = $Matches[1]
+                  if ($logText -match 'Registered tunnel connection') { $registered = $true; break }
                 }
-                if ($reg -and (Get-Process -Id $cp -ErrorAction SilentlyContinue)) {
-                  Write-Host "Tunnel is live & registered; continuing without runner self-probe."
-                  return "https://$hostName"
-                }
+                if (-not (Get-Process -Id $cfPid -ErrorAction SilentlyContinue)) { break }
               }
+              if ($candidate -and $registered) {
+                $tunnelHost = $candidate
+                Write-Host "Tunnel created (registered=true): $tunnelHost"
+                break
+              }
+              Write-Host "Quick tunnel attempt $attempt retrying..."
             }
-            if ($lastHost) { return "https://$lastHost" }
-            return $null
+            if (-not $tunnelHost) {
+              Write-Host "cloudflared log: $(Read-SharedText $cfLog)"
+              throw "Failed to register Cloudflare tunnel."
+            }
+            $warmOk = $false
+            for ($w = 0; $w -lt 4; $w++) {
+              $wOut = & $pyExe $probePy $tunnelHost '443' 2>&1
+              if ($LASTEXITCODE -eq 0) { Write-Host "Public warm-up OK: $wOut"; $warmOk = $true; break }
+              Start-Sleep -Seconds 2
+            }
+            if (-not $warmOk) { Write-Host "Public warm-up skipped (tunnel stays live): $tunnelHost" }
+            $liveUrl = 'https://' + $tunnelHost
           }
 
-          Hide-WindowsAndPopups
-          if (-not (Start-Bridge)) {
-            $bLog = Read-SharedText (Join-Path $workDir 'bridge.log')
-            throw "Local bridge failed HTTP+RFB probe. Log: $bLog"
+          Write-Host ""
+          Write-Host "================================================="
+          Write-Host "LIVE DESKTOP LINK: $liveUrl"
+          Write-Host "Owner: SyEd NaQvI"
+          Write-Host "================================================="
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## SYED Windows Server 2025 (6H Direct Link)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "**LIVE DESKTOP LINK:** [$liveUrl]($liveUrl)"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Owner: SyEd NaQvI"
           }
-          $liveUrl = Start-Tunnel
-          if (-not $liveUrl) {
-            $cLog = Read-SharedText $cfLog
-            throw "Cloudflare tunnel did not produce a URL. Log: $cLog"
-          }
-
-          $banner = @"
-
-          ==========================================
-          LIVE DESKTOP LINK: $liveUrl
-          Owner: SyEd NaQvI
-          ==========================================
-          "@
-          Write-Host $banner
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## SYED RDP Desktop 2027`n`n- **LIVE DESKTOP LINK:** [$liveUrl]($liveUrl)`n- **Owner:** SyEd NaQvI`n- **Duration:** 6 Hours"
 
           $endAt = (Get-Date).AddSeconds(21000)
           $lastBeat = Get-Date
-          $swapTries = 0
+          $swapFlag = Join-Path $workDir 'icons-swapped.flag'
+          $swapPs1 = Join-Path $workDir 'swap-icons.ps1'
+          $swapRetries = 0
+
           while ((Get-Date) -lt $endAt) {
             Start-Sleep -Seconds 15
             Hide-WindowsAndPopups
-            if ($swapTries -lt 4 -and -not (Test-Path $swapFlag) -and (Test-Path $swapPs1)) {
-              $swapTries++
-              Start-Process 'powershell.exe' ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $swapPs1 + '"') -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
+
+            if ($swapRetries -lt 4 -and -not (Test-Path $swapFlag) -and (Test-Path $swapPs1)) {
+              $swapRetries++
+              Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $swapPs1 + '"') -WindowStyle Hidden -ErrorAction SilentlyContinue | Out-Null
             }
+
             $svc = Get-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
-            if ($svc -and $svc.Status -ne 'Running') {
-              Start-Service -Name 'tvnserver' -ErrorAction SilentlyContinue
-            }
-            $bp = Read-PidFile $bridgePidFile
-            if (-not $bp -or -not (Get-Process -Id $bp -ErrorAction SilentlyContinue)) {
-              Write-Host "Restarting bridge..."
-              Start-Bridge | Out-Null
-            }
-            $cp = Read-PidFile $cfPidFile
-            if (-not $cp -or -not (Get-Process -Id $cp -ErrorAction SilentlyContinue)) {
-              Write-Host "Restarting tunnel..."
-              $nu = Start-Tunnel
-              if ($nu) {
-                $liveUrl = $nu
-                Write-Host "NEW LIVE DESKTOP LINK: $liveUrl"
-                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- **Updated Link:** [$liveUrl]($liveUrl)"
+            if ($svc -and $svc.Status -ne 'Running') { Start-Service -Name 'tvnserver' -ErrorAction SilentlyContinue }
+            Get-Process -Name 'tvnserver' -ErrorAction SilentlyContinue | ForEach-Object {
+              if ($_.PriorityClass -ne [System.Diagnostics.ProcessPriorityClass]::High) {
+                try { $_.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::High } catch {}
               }
             }
+
+            $bPid = Read-PidFile $bridgePidFile
+            if (-not $bPid -or -not (Get-Process -Id $bPid -ErrorAction SilentlyContinue)) {
+              $newBPid = Start-DetachedHidden -CommandLine $bridgeCmd
+              if ($newBPid) { Set-Content -Path $bridgePidFile -Value $newBPid -NoNewline -Encoding ASCII }
+            }
+
+            if ($mode -eq 'ngrok') {
+              $nPid = Read-PidFile $ngrokPidFile
+              if (-not $nPid -or -not (Get-Process -Id $nPid -ErrorAction SilentlyContinue)) {
+                $ngCmd = '"' + $ngrokExe + '" http --url=' + $ngrokDomain + ' 6080 --log "' + $ngrokLog + '"'
+                $newNPid = Start-DetachedHidden -CommandLine $ngCmd
+                if ($newNPid) { Set-Content -Path $ngrokPidFile -Value $newNPid -NoNewline -Encoding ASCII }
+              }
+            } elseif ($mode -eq 'cf-named') {
+              $cPid = Read-PidFile $cfPidFile
+              if (-not $cPid -or -not (Get-Process -Id $cPid -ErrorAction SilentlyContinue)) {
+                $cfCmd = '"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 run --token ' + $cfToken + ' --logfile "' + $cfLog + '"'
+                $newCPid = Start-DetachedHidden -CommandLine $cfCmd
+                if ($newCPid) { Set-Content -Path $cfPidFile -Value $newCPid -NoNewline -Encoding ASCII }
+              }
+            } else {
+              $cPid = Read-PidFile $cfPidFile
+              if (-not $cPid -or -not (Get-Process -Id $cPid -ErrorAction SilentlyContinue)) {
+                Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+                $cfCmd = '"' + $cfExe + '" tunnel --no-autoupdate --edge-ip-version 4 --protocol http2 --url http://127.0.0.1:6080 --logfile "' + $cfLog + '"'
+                $newCPid = Start-DetachedHidden -CommandLine $cfCmd
+                if ($newCPid) {
+                  Set-Content -Path $cfPidFile -Value $newCPid -NoNewline -Encoding ASCII
+                  Start-Sleep -Seconds 6
+                  $rt = Read-SharedText $cfLog
+                  if ($rt -match 'https://([a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') {
+                    $liveUrl = 'https://' + $Matches[1]
+                    Write-Host "NEW LIVE DESKTOP LINK: $liveUrl"
+                    if ($env:GITHUB_STEP_SUMMARY) {
+                      Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Updated Link: **$liveUrl**"
+                    }
+                  }
+                }
+              }
+            }
+
             if (((Get-Date) - $lastBeat).TotalSeconds -ge 300) {
               $lastBeat = Get-Date
-              $left = [Math]::Max(0, [Math]::Round(($endAt - (Get-Date)).TotalMinutes))
-              Write-Host "Alive: ~$left min left | $liveUrl"
+              $minsLeft = [Math]::Max(0, [Math]::Round(($endAt - (Get-Date)).TotalMinutes))
+              Write-Host "Alive: ~$minsLeft min left | $liveUrl"
             }
           }
 
           Stop-PidFile $cfPidFile
+          Stop-PidFile $ngrokPidFile
           Stop-PidFile $bridgePidFile
           Write-Host "6-hour session ended cleanly."
