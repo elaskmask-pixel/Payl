@@ -1357,7 +1357,6 @@ jobs:
 
           $deadline = (Get-Date).AddSeconds(21000)
           $swapRetries = 0
-          $tunnelFails = 0
           while ((Get-Date) -lt $deadline) {
             Close-Popups
             if (-not (Test-Path $swapFlag) -and $swapRetries -lt 4) {
@@ -1380,19 +1379,11 @@ jobs:
             }
             $cfAlive = ($cfPid -and (Get-Process -Id $cfPid -ErrorAction SilentlyContinue))
             if (-not $cfAlive) {
-              $tunnelFails = 3
-            } elseif (Test-HealthUrl ($publicUrl + 'healthz') 6) {
-              $tunnelFails = 0
-            } else {
-              $tunnelFails++
-            }
-            if ($tunnelFails -ge 3) {
-              Write-Host 'Tunnel unhealthy; restarting...'
+              Write-Host 'Tunnel exited; restarting...'
               $tun = Start-Tunnel
               $cfPid = $tun.Pid
               if ($tun.Url) {
                 $publicUrl = $tun.Url
-                $tunnelFails = 0
                 Write-Host "TUNNEL UPDATED: $publicUrl"
                 Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("**Updated link:** [" + $publicUrl + "](" + $publicUrl + ")")
               }
