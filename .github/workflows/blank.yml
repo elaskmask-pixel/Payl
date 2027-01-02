@@ -393,7 +393,6 @@ jobs:
             Write-Host "Tier 3 fallback: $fb"
           }
 
-          # Fast UI + unlock This PC + disable AutoArrange + clean cursor
           try {
             $pers = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
             if (-not (Test-Path $pers)) { New-Item -Path $pers -Force | Out-Null }
@@ -437,7 +436,6 @@ jobs:
             Start-Process 'ie4uinit.exe' '-show' -NoNewWindow -ErrorAction SilentlyContinue
           } catch {}
 
-          # Swap This PC (#2 under Recycle Bin) and Firefox (#6 bottom)
           $swapCs = Join-Path $workDir 'swap-icons.cs'
           $swapPs1 = Join-Path $workDir 'swap-icons.ps1'
           $swapSrc = @'
@@ -582,7 +580,6 @@ jobs:
             Unregister-ScheduledTask -TaskName $tn -Confirm:$false -ErrorAction SilentlyContinue
           } catch {}
 
-          # Generate masked 8-char TightVNC password
           $chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
           $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
           $rb = New-Object byte[] 8
@@ -657,7 +654,6 @@ jobs:
             throw "TightVNC did not listen on 127.0.0.1:5900."
           }
 
-          # Download noVNC 1.7.0 into C:\syed-rdp\novnc (served locally with RAM gzip + keep-alive!)
           $novncDir = Join-Path $workDir 'novnc'
           $novncTmp = Join-Path $workDir 'novnc-tmp'
           New-Item -ItemType Directory -Path $novncDir, $novncTmp -Force | Out-Null
@@ -668,7 +664,6 @@ jobs:
             Copy-Item (Join-Path $novncTmp 'package\core') (Join-Path $novncDir 'core') -Recurse -Force
             Copy-Item (Join-Path $novncTmp 'package\vendor') (Join-Path $novncDir 'vendor') -Recurse -Force
           } catch {
-            Write-Host "npm tarball failed, trying GitHub tag..."
             $ghTgz = Join-Path $novncTmp 'novnc-gh.tar.gz'
             Invoke-WebRequest -Uri 'https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.tar.gz' -OutFile $ghTgz -UseBasicParsing -TimeoutSec 45
             tar.exe -xzf $ghTgz -C $novncTmp
@@ -679,7 +674,6 @@ jobs:
             throw "noVNC core/rfb.js missing after download."
           }
 
-          # Write fast, pure-black, touch-perfect SYED RDP Desktop 2027 viewer.html
           $viewerHtml = @'
           <!DOCTYPE html>
           <html lang="en">
@@ -951,6 +945,8 @@ jobs:
             else if (e.key === 'Tab') { rfb.sendKey(0xff09, 'Tab'); e.preventDefault(); }
           });
 
+          window.addEventListener('pagehide', () => { try { if (rfb) { rfb.disconnect(); rfb = null; } } catch {} });
+          window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
           window.addEventListener('resize', () => placeCursor(curX, curY));
           connect();
           </script>
@@ -961,9 +957,9 @@ jobs:
           $cfgJson = (@{ p = $vncSecret } | ConvertTo-Json -Compress)
           Set-Content -Path (Join-Path $novncDir 'ws-config.json') -Value $cfgJson -Encoding ASCII
 
-          # Fast HTTP/1.1 keep-alive + RAM gzip noVNC server + WebSocket->TightVNC bridge
+          # Threaded HTTP/1.1 keep-alive + RAM gzip server + WebSocket->TightVNC bridge
           $bridgePy = @'
-          import asyncio, base64, gzip, hashlib, mimetypes, os, socket, struct, sys, traceback
+          import base64, gzip, hashlib, mimetypes, os, select, socket, struct, sys, threading, time, traceback
           from urllib.parse import unquote
 
           HOST, PORT = "127.0.0.1", 6080
@@ -971,19 +967,15 @@ jobs:
           WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
           ROOT_DIR = r"C:\syed-rdp\novnc"
           LOG_PATH = r"C:\syed-rdp\bridge.log"
+          _log_lock = threading.Lock()
 
           def log(msg):
               try:
-                  with open(LOG_PATH, "a", encoding="utf-8", errors="ignore") as f:
-                      f.write(msg + "\n")
+                  with _log_lock:
+                      with open(LOG_PATH, "a", encoding="utf-8", errors="ignore") as f:
+                          f.write(f"[{time.strftime('%H:%M:%S')}] {msg}\n")
               except Exception:
                   pass
-
-          try:
-              _lf = open(LOG_PATH, "a", encoding="utf-8", buffering=1, errors="ignore")
-              sys.stdout = sys.stderr = _lf
-          except Exception:
-              pass
 
           MIME_MAP = {
               ".html": "text/html; charset=utf-8",
@@ -1011,11 +1003,18 @@ jobs:
                       ct = MIME_MAP.get(ext) or mimetypes.guess_type(fn)[0] or "application/octet-stream"
                       gz = gzip.compress(raw, compresslevel=6) if ext in (".html", ".js", ".mjs", ".css", ".json", ".svg") else None
                       etag = '"' + hashlib.md5(raw).hexdigest()[:16] + '"'
-                      immutable = (ext in (".js", ".mjs", ".css", ".png", ".svg"))
-                      CACHE[rel] = (raw, gz, ct, etag, immutable)
-              log(f"Cached {len(CACHE)} static files in RAM")
+                      imm = ext in (".js", ".mjs", ".css", ".png", ".svg")
+                      CACHE[rel] = (raw, gz, ct, etag, imm)
+              log(f"Cached {len(CACHE)} files in RAM")
 
-          vnc_writers = set()
+          def tune(sock):
+              try:
+                  sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
+                  sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
+              except Exception:
+                  pass
 
           def ws_frame(op, payload):
               n = len(payload)
@@ -1027,8 +1026,7 @@ jobs:
               return struct.pack("!BBQ", b0, 127, n) + payload
 
           def unmask(data, mask):
-              n = len(data)
-              if not n:
+              if not data:
                   return b""
               out = bytearray(data)
               m0, m1, m2, m3 = mask[0], mask[1], mask[2], mask[3]
@@ -1038,104 +1036,132 @@ jobs:
               out[3::4] = bytes(b ^ m3 for b in out[3::4])
               return bytes(out)
 
-          def tune_sock(writer):
-              try:
-                  s = writer.get_extra_info("socket")
-                  if s:
-                      s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                      s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                      s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
-                      s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
-              except Exception:
-                  pass
+          def recv_exact(sock, buf, n):
+              while len(buf) < n:
+                  ck = sock.recv(max(n - len(buf), 4096))
+                  if not ck:
+                      return None
+                  buf.extend(ck)
+              out = bytes(buf[:n])
+              del buf[:n]
+              return out
 
-          async def read_ws(reader):
-              b1, b2 = await reader.readexactly(2)
-              op = b1 & 0x0F
-              masked = (b2 & 0x80) != 0
-              ln = b2 & 0x7F
-              if ln == 126:
-                  ln = struct.unpack("!H", await reader.readexactly(2))[0]
-              elif ln == 127:
-                  ln = struct.unpack("!Q", await reader.readexactly(8))[0]
-              if ln > 16 * 1024 * 1024:
-                  raise ValueError("frame too large")
-              mk = await reader.readexactly(4) if masked else None
-              pl = await reader.readexactly(ln) if ln else b""
-              if mk and pl:
-                  pl = unmask(pl, mk)
-              return op, pl
+          def bridge_ws(cli, buf):
+              vnc = socket.create_connection((VNC_HOST, VNC_PORT), timeout=5.0)
+              tune(vnc)
+              cli.settimeout(None)
+              vnc.settimeout(None)
+              send_lock = threading.Lock()
+              stop = threading.Event()
 
-          async def bridge_vnc(ws_r, ws_w):
-              v_r, v_w = await asyncio.wait_for(asyncio.open_connection(VNC_HOST, VNC_PORT, limit=4 * 1024 * 1024), timeout=5.0)
-              tune_sock(v_w)
-              vnc_writers.add(ws_w)
+              def safe_ws_send(data):
+                  with send_lock:
+                      cli.sendall(data)
 
-              async def t2w():
+              def ws_reader():
                   try:
-                      while True:
-                          ck = await v_r.read(32768)
-                          if not ck or ws_w.is_closing():
+                      while not stop.is_set():
+                          hdr = recv_exact(cli, buf, 2)
+                          if not hdr:
                               break
-                          ws_w.write(ws_frame(0x2, ck))
-                          if ws_w.transport.get_write_buffer_size() > 262144:
-                              await asyncio.wait_for(ws_w.drain(), timeout=60.0)
-                  except Exception as exc:
-                      log(f"t2w: {exc!r}")
-
-              async def w2t():
-                  try:
-                      while True:
-                          op, pl = await read_ws(ws_r)
+                          b1, b2 = hdr[0], hdr[1]
+                          op = b1 & 0x0F
+                          masked = (b2 & 0x80) != 0
+                          ln = b2 & 0x7F
+                          if ln == 126:
+                              ext = recv_exact(cli, buf, 2)
+                              if not ext:
+                                  break
+                              ln = struct.unpack("!H", ext)[0]
+                          elif ln == 127:
+                              ext = recv_exact(cli, buf, 8)
+                              if not ext:
+                                  break
+                              ln = struct.unpack("!Q", ext)[0]
+                          if ln > 16 * 1024 * 1024:
+                              break
+                          mk = recv_exact(cli, buf, 4) if masked else None
+                          if masked and not mk:
+                              break
+                          pl = recv_exact(cli, buf, ln) if ln else b""
+                          if ln and pl is None:
+                              break
+                          if mk and pl:
+                              pl = unmask(pl, mk)
                           if op == 0x8:
-                              if not ws_w.is_closing():
-                                  ws_w.write(b"\x88\x00")
+                              try:
+                                  safe_ws_send(b"\x88\x00")
+                              except Exception:
+                                  pass
                               break
                           if op == 0x9:
-                              if not ws_w.is_closing():
-                                  ws_w.write(ws_frame(0xA, pl))
+                              safe_ws_send(ws_frame(0xA, pl))
                               continue
                           if op == 0xA:
                               continue
                           if op in (0x0, 0x1, 0x2) and pl:
-                              v_w.write(pl)
-                              if v_w.transport.get_write_buffer_size() > 65536:
-                                  await asyncio.wait_for(v_w.drain(), timeout=60.0)
+                              vnc.sendall(pl)
                   except Exception as exc:
-                      log(f"w2t: {exc!r}")
+                      log(f"ws_reader end: {exc!r}")
+                  finally:
+                      stop.set()
 
-              t1 = asyncio.create_task(t2w())
-              t2 = asyncio.create_task(w2t())
+              def ping_loop():
+                  while not stop.wait(20):
+                      try:
+                          safe_ws_send(b"\x89\x00")
+                      except Exception:
+                          stop.set()
+                          break
+
+              t_in = threading.Thread(target=ws_reader, daemon=True)
+              t_pg = threading.Thread(target=ping_loop, daemon=True)
+              t_in.start()
+              t_pg.start()
               try:
-                  _, pend = await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
-                  for p in pend:
-                      p.cancel()
-                  await asyncio.gather(*pend, return_exceptions=True)
+                  while not stop.is_set():
+                      r, _, _ = select.select([vnc], [], [], 1.0)
+                      if r:
+                          ck = vnc.recv(32768)
+                          if not ck:
+                              break
+                          safe_ws_send(ws_frame(0x2, ck))
+              except Exception as exc:
+                  log(f"vnc_reader end: {exc!r}")
               finally:
-                  vnc_writers.discard(ws_w)
+                  stop.set()
                   try:
-                      v_w.close()
+                      vnc.close()
                   except Exception:
                       pass
 
-          def send_http(w, status, ct, body, keep, extra=""):
+          def send_resp(cli, status, ct, body, keep, extra="", head_only=False):
               conn = "keep-alive" if keep else "close"
-              hdr = f"HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {len(body)}\r\nConnection: {conn}\r\n{extra}\r\n"
-              w.write(hdr.encode("latin1") + body)
+              hdr = f"HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {len(body)}\r\nConnection: {conn}\r\n{extra}\r\n".encode("latin1")
+              cli.sendall(hdr if head_only else hdr + body)
 
-          async def handle_client(reader, writer):
-              tune_sock(writer)
+          def handle_conn(cli):
+              tune(cli)
+              cli.settimeout(65)
+              buf = bytearray()
               try:
                   while True:
-                      try:
-                          raw_hdr = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=65)
-                      except (asyncio.IncompleteReadError, asyncio.TimeoutError):
-                          break
+                      while b"\r\n\r\n" not in buf:
+                          ck = cli.recv(4096)
+                          if not ck:
+                              return
+                          buf.extend(ck)
+                          if len(buf) > 65536:
+                              return
+                      sep = buf.index(b"\r\n\r\n")
+                      raw_hdr = bytes(buf[:sep])
+                      del buf[:sep + 4]
                       lines = raw_hdr.decode("latin1", errors="ignore").split("\r\n")
                       parts = lines[0].split(" ") if lines else []
                       if len(parts) < 2:
-                          break
+                          return
                       method, raw_path = parts[0].upper(), parts[1]
+                      head_only = (method == "HEAD")
                       path = unquote(raw_path.split("?", 1)[0])
                       hdrs = {}
                       for ln in lines[1:]:
@@ -1150,36 +1176,37 @@ jobs:
                           protos = [p.strip() for p in hdrs.get("sec-websocket-protocol", "").split(",") if p.strip()]
                           ph = "Sec-WebSocket-Protocol: binary\r\n" if "binary" in protos else ""
                           resp = f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n{ph}\r\n"
-                          writer.write(resp.encode("ascii"))
-                          await writer.drain()
-                          await bridge_vnc(reader, writer)
+                          cli.sendall(resp.encode("ascii"))
+                          bridge_ws(cli, buf)
                           return
 
                       if path == "/healthz":
-                          send_http(writer, "200 OK", "text/plain", b"" if method == "HEAD" else b"ok", keep, "Cache-Control: no-store\r\n")
-                          await writer.drain()
+                          send_resp(cli, "200 OK", "text/plain", b"ok", keep, "Cache-Control: no-store\r\n", head_only)
                           if not keep:
-                              break
+                              return
+                          continue
+
+                      if path == "/favicon.ico":
+                          cli.sendall(f"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n".encode("latin1"))
+                          if not keep:
+                              return
                           continue
 
                       if path in ("/", "/index.html"):
                           path = "/viewer.html"
                       entry = CACHE.get(path)
                       if not entry:
-                          send_http(writer, "404 Not Found", "text/plain", b"" if method == "HEAD" else b"not found", keep)
-                          await writer.drain()
+                          send_resp(cli, "404 Not Found", "text/plain", b"not found", keep, "", head_only)
                           if not keep:
-                              break
+                              return
                           continue
 
                       raw, gz, ct, etag, imm = entry
-                      cc = "public, max-age=31536000, immutable" if imm else "no-store"
+                      cc = "public, max-age=31536000, immutable" if imm else "no-store, must-revalidate"
                       if hdrs.get("if-none-match") == etag:
-                          hdr = f"HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nCache-Control: {cc}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n"
-                          writer.write(hdr.encode("latin1"))
-                          await writer.drain()
+                          cli.sendall(f"HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nCache-Control: {cc}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n".encode("latin1"))
                           if not keep:
-                              break
+                              return
                           continue
 
                       use_gz = gz is not None and "gzip" in hdrs.get("accept-encoding", "").lower()
@@ -1187,49 +1214,81 @@ jobs:
                       extra = f"ETag: {etag}\r\nCache-Control: {cc}\r\nVary: Accept-Encoding\r\n"
                       if use_gz:
                           extra += "Content-Encoding: gzip\r\n"
-                      hdr = f"HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {len(data)}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n{extra}\r\n"
-                      writer.write(hdr.encode("latin1") if method == "HEAD" else hdr.encode("latin1") + data)
-                      await writer.drain()
+                      send_resp(cli, "200 OK", ct, data, keep, extra, head_only)
                       if not keep:
-                          break
-              except Exception as exc:
-                  log(f"client err: {exc!r}")
+                          return
+              except Exception:
+                  pass
               finally:
-                  vnc_writers.discard(writer)
                   try:
-                      writer.close()
+                      cli.close()
                   except Exception:
                       pass
 
-          async def heartbeat():
-              while True:
-                  await asyncio.sleep(20)
-                  for w in list(vnc_writers):
-                      try:
-                          if not w.is_closing() and w.transport.get_write_buffer_size() < 65536:
-                              w.write(b"\x89\x00")
-                      except Exception:
-                          vnc_writers.discard(w)
-
-          async def main():
+          def main():
               preload_cache()
-              srv = await asyncio.start_server(handle_client, HOST, PORT, reuse_address=False, limit=4 * 1024 * 1024)
-              log(f"Bridge ready on {HOST}:{PORT}")
-              asyncio.create_task(heartbeat())
-              async with srv:
-                  await srv.serve_forever()
+              srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+              srv.bind((HOST, PORT))
+              srv.listen(128)
+              log(f"Threaded bridge ready on {HOST}:{PORT}")
+              while True:
+                  cli, _ = srv.accept()
+                  threading.Thread(target=handle_conn, args=(cli,), daemon=True).start()
 
           if __name__ == "__main__":
               try:
-                  asyncio.run(main())
+                  main()
               except Exception:
                   log("FATAL:\n" + traceback.format_exc())
                   sys.exit(1)
           '@
           Set-Content -Path (Join-Path $workDir 'win-ws-bridge.py') -Value $bridgePy -Encoding UTF8
 
+          # Verifies BOTH HTTP GET / (viewer HTML) AND WSS /websockify -> RFB handshake via DoH
           $probePy = @'
-          import base64, os, socket, struct, sys
+          import base64, gzip, json, os, socket, ssl, struct, sys, time, urllib.parse, urllib.request
+
+          host = sys.argv[1].strip() if len(sys.argv) > 1 else "127.0.0.1"
+          is_local = host in ("127.0.0.1", "localhost")
+          port = 6080 if is_local else 443
+
+          def resolve_ips(hn):
+              if is_local:
+                  return ["127.0.0.1"]
+              ips, seen = [], set()
+              qname = urllib.parse.quote("trycloudflare.com" if hn.lower().endswith(".trycloudflare.com") else hn)
+              for url in (f"https://1.1.1.1/dns-query?name={qname}&type=A", f"https://dns.google/resolve?name={qname}&type=A"):
+                  try:
+                      req = urllib.request.Request(url, headers={"Accept": "application/dns-json", "User-Agent": "syed-rdp/1.0"})
+                      with urllib.request.urlopen(req, timeout=3.0) as r:
+                          data = json.loads(r.read().decode("utf-8", errors="ignore"))
+                      for ans in data.get("Answer") or []:
+                          if ans.get("type") == 1:
+                              ip = str(ans.get("data") or "").strip()
+                              if ip and ip not in seen:
+                                  seen.add(ip); ips.append(ip)
+                      if ips:
+                          return ips
+                  except Exception:
+                      pass
+              try:
+                  for info in socket.getaddrinfo(hn, 443, socket.AF_INET, socket.SOCK_STREAM):
+                      ip = info[4][0]
+                      if ip not in seen:
+                          seen.add(ip); ips.append(ip)
+              except Exception:
+                  pass
+              if hn.lower().endswith(".trycloudflare.com") and not ips:
+                  return ["104.16.230.132", "104.16.231.132"]
+              return ips
+
+          def open_sock(ip):
+              raw = socket.create_connection((ip, port), timeout=5.0)
+              raw.settimeout(5.0)
+              if is_local:
+                  return raw
+              ctx = ssl.create_default_context()
+              return ctx.wrap_socket(raw, server_hostname=host)
 
           def recv_exact(s, buf, n):
               while len(buf) < n:
@@ -1237,8 +1296,7 @@ jobs:
                   if not ck:
                       raise RuntimeError("EOF")
                   buf.extend(ck)
-              out = bytes(buf[:n])
-              del buf[:n]
+              out = bytes(buf[:n]); del buf[:n]
               return out
 
           def ws_read(s, buf):
@@ -1251,57 +1309,94 @@ jobs:
               return (b1 & 0x0F), recv_exact(s, buf, ln)
 
           def ws_send(s, op, data):
-              mk = os.urandom(4)
-              n = len(data)
+              mk = os.urandom(4); n = len(data)
               hdr = bytes([0x80 | op, 0x80 | n]) if n < 126 else struct.pack("!BBH", 0x80 | op, 0xFE, n)
               s.sendall(hdr + mk + bytes(data[i] ^ mk[i % 4] for i in range(n)))
 
-          s = socket.create_connection(("127.0.0.1", 6080), timeout=4.0)
-          try:
-              s.settimeout(4.0)
-              key = base64.b64encode(os.urandom(16)).decode("ascii")
-              req = (
-                  "GET /websockify HTTP/1.1\r\n"
-                  "Host: 127.0.0.1:6080\r\n"
-                  "Upgrade: websocket\r\n"
-                  "Connection: Upgrade\r\n"
-                  f"Sec-WebSocket-Key: {key}\r\n"
-                  "Sec-WebSocket-Version: 13\r\n"
-                  "Sec-WebSocket-Protocol: binary\r\n\r\n"
-              ).encode("ascii")
-              s.sendall(req)
-              buf = bytearray()
-              while b"\r\n\r\n" not in buf:
-                  c = s.recv(1024)
-                  if not c:
-                      raise RuntimeError("No HTTP response")
-                  buf.extend(c)
-              idx = buf.index(b"\r\n\r\n")
-              hdr = bytes(buf[:idx])
-              del buf[:idx + 4]
-              if b"101 " not in hdr.split(b"\r\n", 1)[0]:
-                  raise RuntimeError("Upgrade failed")
-              banner = b""
-              while len(banner) < 12:
-                  op, pl = ws_read(s, buf)
-                  if op == 0x9:
-                      ws_send(s, 0xA, pl); continue
-                  banner += pl
-              if not banner.startswith(b"RFB "):
-                  raise RuntimeError(f"Bad banner: {banner!r}")
-              ws_send(s, 0x2, b"RFB 003.008\n")
-              sec = b""
-              while len(sec) < 2:
-                  op, pl = ws_read(s, buf)
-                  if op == 0x9:
-                      ws_send(s, 0xA, pl); continue
-                  sec += pl
-              if sec[0] < 1:
-                  raise RuntimeError("Empty security types")
-          finally:
-              s.close()
+          def test_ip(ip):
+              t0 = time.monotonic()
+              host_hdr = f"{host}:{port}" if is_local else host
+              s = open_sock(ip)
+              try:
+                  s.sendall(f"GET / HTTP/1.1\r\nHost: {host_hdr}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n".encode("ascii"))
+                  data = bytearray()
+                  while True:
+                      ck = s.recv(8192)
+                      if not ck:
+                          break
+                      data.extend(ck)
+                  sep = data.index(b"\r\n\r\n")
+                  hdr = bytes(data[:sep]).decode("latin1", errors="ignore")
+                  body = bytes(data[sep + 4:])
+                  first = hdr.split("\r\n", 1)[0]
+                  if "200 " not in first:
+                      raise RuntimeError(f"HTTP / failed: {first}")
+                  if "content-encoding: gzip" in hdr.lower():
+                      body = gzip.decompress(body)
+                  if b"SYED RDP Desktop 2027" not in body:
+                      raise RuntimeError("Missing viewer HTML marker")
+              finally:
+                  s.close()
+
+              s = open_sock(ip)
+              try:
+                  key = base64.b64encode(os.urandom(16)).decode("ascii")
+                  req = (
+                      "GET /websockify HTTP/1.1\r\n"
+                      f"Host: {host_hdr}\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                      "Sec-WebSocket-Protocol: binary\r\n\r\n"
+                  ).encode("ascii")
+                  s.sendall(req)
+                  buf = bytearray()
+                  while b"\r\n\r\n" not in buf:
+                      c = s.recv(1024)
+                      if not c:
+                          raise RuntimeError("No WS response")
+                      buf.extend(c)
+                  sep = buf.index(b"\r\n\r\n")
+                  hdr = bytes(buf[:sep]); del buf[:sep + 4]
+                  ws_line = hdr.split(b"\r\n", 1)[0]
+                  if b"101 " not in ws_line:
+                      raise RuntimeError(f"WS upgrade failed: {ws_line!r}")
+                  banner = b""
+                  while len(banner) < 12:
+                      op, pl = ws_read(s, buf)
+                      if op == 0x9:
+                          ws_send(s, 0xA, pl); continue
+                      banner += pl
+                  if not banner.startswith(b"RFB "):
+                      raise RuntimeError(f"Bad RFB banner: {banner!r}")
+                  ws_send(s, 0x2, b"RFB 003.008\n")
+                  sec = b""
+                  while len(sec) < 2:
+                      op, pl = ws_read(s, buf)
+                      if op == 0x9:
+                          ws_send(s, 0xA, pl); continue
+                      sec += pl
+                  if sec[0] < 1:
+                      raise RuntimeError("Empty RFB security types")
+              finally:
+                  s.close()
+              return int((time.monotonic() - t0) * 1000)
+
+          ips = resolve_ips(host)
+          if not ips:
+              print(f"Probe failed: no IPs for {host}", file=sys.stderr)
+              sys.exit(1)
+          last = None
+          for ip in ips[:2]:
+              try:
+                  ms = test_ip(ip)
+                  print(f"OK {host} ({ip}) in {ms}ms")
+                  sys.exit(0)
+              except Exception as exc:
+                  last = exc
+          print(f"Probe failed for {host}: {last}", file=sys.stderr)
+          sys.exit(1)
           '@
-          Set-Content -Path (Join-Path $workDir 'probe_local_rfb.py') -Value $probePy -Encoding UTF8
+          Set-Content -Path (Join-Path $workDir 'probe_tunnel.py') -Value $probePy -Encoding UTF8
 
           Write-Host "Downloading cloudflared..."
           Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile (Join-Path $workDir 'cloudflared.exe') -UseBasicParsing
@@ -1314,7 +1409,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $workDir = 'C:\syed-rdp'
           $bridgePy = Join-Path $workDir 'win-ws-bridge.py'
-          $probePy = Join-Path $workDir 'probe_local_rfb.py'
+          $probePy = Join-Path $workDir 'probe_tunnel.py'
           $bridgePidFile = Join-Path $workDir 'bridge.pid'
           $cfExe = Join-Path $workDir 'cloudflared.exe'
           $cfLog = Join-Path $workDir 'cloudflared.log'
@@ -1386,8 +1481,11 @@ jobs:
             if ($pidNum) { Set-Content -Path $bridgePidFile -Value $pidNum -NoNewline -Encoding ASCII }
             for ($i = 0; $i -lt 20; $i++) {
               Start-Sleep -Seconds 1
-              python $probePy 2>$null
-              if ($LASTEXITCODE -eq 0) { return $true }
+              $out = python $probePy '127.0.0.1' 2>&1
+              if ($LASTEXITCODE -eq 0) {
+                Write-Host "Local bridge verified: $out"
+                return $true
+              }
             }
             return $false
           }
@@ -1400,15 +1498,27 @@ jobs:
               $cp = Start-Detached $cmd
               if (-not $cp) { continue }
               Set-Content -Path $cfPidFile -Value $cp -NoNewline -Encoding ASCII
-              $url = $null
+              $hostName = $null
               $reg = $false
               for ($i = 0; $i -lt 45; $i++) {
                 Start-Sleep -Seconds 1
                 $txt = Read-SharedText $cfLog
-                if ($txt -match '(https://[a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') { $url = $Matches[1] }
+                if ($txt -match 'https://([a-z0-9][a-z0-9-]{6,}\.trycloudflare\.com)') { $hostName = $Matches[1] }
                 if ($txt -match 'Registered tunnel connection') { $reg = $true }
-                if ($url -and $reg) { return $url }
+                if ($hostName -and $reg) { break }
                 if (-not (Get-Process -Id $cp -ErrorAction SilentlyContinue)) { break }
+              }
+              if ($hostName -and $reg) {
+                Write-Host "Attempt $a verifying public HTTP+WSS via DoH: $hostName"
+                for ($p = 1; $p -le 10; $p++) {
+                  $res = python $probePy $hostName 2>&1
+                  if ($LASTEXITCODE -eq 0) {
+                    Write-Host "Public tunnel ready: $res"
+                    return "https://$hostName"
+                  }
+                  Start-Sleep -Seconds 2
+                }
+                Write-Host "Attempt $a public check failed, requesting fresh tunnel..."
               }
             }
             return $null
@@ -1417,12 +1527,12 @@ jobs:
           Hide-WindowsAndPopups
           if (-not (Start-Bridge)) {
             $bLog = Read-SharedText (Join-Path $workDir 'bridge.log')
-            throw "Local bridge failed RFB probe. Log: $bLog"
+            throw "Local bridge failed HTTP+RFB probe. Log: $bLog"
           }
           $liveUrl = Start-Tunnel
           if (-not $liveUrl) {
             $cLog = Read-SharedText $cfLog
-            throw "Cloudflare tunnel failed to register. Log: $cLog"
+            throw "Cloudflare tunnel failed public verification. Log: $cLog"
           }
 
           $banner = @"
