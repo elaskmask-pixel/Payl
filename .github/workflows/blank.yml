@@ -665,7 +665,7 @@ jobs:
             Write-Host "esbuild bundle skipped (fallback to core/rfb.js): $($_.Exception.Message)"
           }
 
-          # Write fast, zero-flash viewer.html (plain uncompressed root HTML + modulepreload + 10s watchdog + error display)
+          # Write A1-bawal viewer.html (60-120fps local Windows arrow SVG + direct RFB pointerEvent + zero jump + auto-hide dock)
           $viewerHtml = @'
           <!doctype html>
           <html lang="en">
@@ -679,6 +679,7 @@ jobs:
           html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#070b12;color:#eef3fb;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
           #screen{position:fixed;inset:0;width:100%;height:100%;background:#070b12;touch-action:none;overflow:hidden}
           #screen canvas{touch-action:none!important}
+          #virtualArrow{position:fixed;left:0;top:0;width:22px;height:28px;pointer-events:none;z-index:35;display:none;transform:translate3d(-100px,-100px,0);will-change:transform;filter:drop-shadow(0 1px 2px rgba(0,0,0,.65))}
           #frozenFrame{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:2;display:none;background:#070b12}
           #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(7,11,18,.94);z-index:50;padding:24px;text-align:center}
           #overlay.hidden{display:none}
@@ -686,17 +687,20 @@ jobs:
           #overlayMsg{font-size:13px;color:#b8c4d9;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);padding:8px 14px;border-radius:10px;max-width:88vw;word-break:break-word}
           #retryBtn{display:none;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:10px 22px;font-size:14px;font-weight:600;cursor:pointer}
           #pill{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:45;background:rgba(15,23,42,.88);border:1px solid rgba(255,255,255,.16);color:#e2e8f0;padding:5px 12px;border-radius:999px;font-size:12px;display:none;pointer-events:none}
-          #dockWrap{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:6px;touch-action:manipulation}
-          #dockToggle{width:34px;height:34px;border-radius:10px;border:1px solid rgba(255,255,255,.22);background:rgba(11,18,32,.78);color:#fff;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0}
-          #dock{display:none;flex-direction:column;gap:6px;padding:6px;border-radius:14px;background:rgba(11,18,32,.86);border:1px solid rgba(255,255,255,.16)}
+          #dockWrap{position:fixed;right:4px;top:50%;transform:translateY(-50%);z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:6px;touch-action:manipulation}
+          #dockToggle{width:30px;height:36px;border-radius:10px 0 0 10px;border:1px solid rgba(255,255,255,.22);border-right:0;background:rgba(11,18,32,.62);color:#fff;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0;backdrop-filter:blur(6px)}
+          #dock{display:none;flex-direction:column;gap:5px;padding:6px;border-radius:14px;background:rgba(11,18,32,.9);border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(8px)}
           #dock.open{display:flex}
-          .dbtn{min-width:68px;padding:8px 10px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:#eef3fb;font-size:12px;font-weight:600;text-align:center}
+          .dbtn{min-width:72px;padding:8px 10px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.08);color:#eef3fb;font-size:12px;font-weight:600;text-align:center}
           .dbtn:active{background:#2563eb}
           #kbdInput{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
           </style>
           </head>
           <body style="margin:0;background:#070b12;color:#eef3fb">
           <div id="screen"></div>
+          <svg id="virtualArrow" viewBox="0 0 22 28" aria-hidden="true">
+            <path d="M2 2 L2 23 L7.5 17.8 L11.6 26 L14.8 24.4 L10.7 16.3 L18 16.3 Z" fill="#ffffff" stroke="#0b1220" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
           <img id="frozenFrame" alt="">
           <div id="pill">Reconnecting...</div>
           <div id="overlay">
@@ -708,6 +712,7 @@ jobs:
             <button id="dockToggle" type="button" aria-label="Controls">&#9776;</button>
             <div id="dock">
               <button class="dbtn" id="btnKbd" type="button">Keyboard</button>
+              <button class="dbtn" id="btnDbl" type="button">Double</button>
               <button class="dbtn" id="btnRight" type="button">Right</button>
               <button class="dbtn" id="btnMid" type="button">Middle</button>
               <button class="dbtn" id="btnMode" type="button">Mouse</button>
@@ -718,19 +723,21 @@ jobs:
           <input id="kbdInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
           <script>
           (function () {
-            var screenEl = document.getElementById('screen');
-            var frozenEl = document.getElementById('frozenFrame');
-            var overlayEl = document.getElementById('overlay');
-            var overlayTitle = document.getElementById('overlayTitle');
-            var overlayMsg = document.getElementById('overlayMsg');
-            var retryBtn = document.getElementById('retryBtn');
-            var pillEl = document.getElementById('pill');
-            var dockToggle = document.getElementById('dockToggle');
-            var dockEl = document.getElementById('dock');
-            var btnMode = document.getElementById('btnMode');
-            var kbdInput = document.getElementById('kbdInput');
+            var screenEl = document.getElementById("screen");
+            var frozenEl = document.getElementById("frozenFrame");
+            var overlayEl = document.getElementById("overlay");
+            var overlayTitle = document.getElementById("overlayTitle");
+            var overlayMsg = document.getElementById("overlayMsg");
+            var retryBtn = document.getElementById("retryBtn");
+            var pillEl = document.getElementById("pill");
+            var dockToggle = document.getElementById("dockToggle");
+            var dockEl = document.getElementById("dock");
+            var btnMode = document.getElementById("btnMode");
+            var kbdInput = document.getElementById("kbdInput");
+            var arrowEl = document.getElementById("virtualArrow");
 
             var rfb = null;
+            var RFBCtor = null;
             var connected = false;
             var hasConnectedOnce = false;
             var isManualDisconnect = false;
@@ -739,67 +746,178 @@ jobs:
             var retryTimer = null;
             var connectWatchdog = null;
             var pillTimer = null;
+            var pendingMoveTimer = null;
             var connectionGen = 0;
             var cachedRFB = null;
-            var touchMode = 'mouse_arrow';
+            var touchMode = "mouse_arrow";
+            var isTouchPointer = false;
             var curX = 360;
             var curY = 552;
-            var sens = 1.35;
+            var lastMoveSentAt = 0;
+            var lastTouchEventAt = 0;
+            var lastTouchActivity = 0;
 
             function showOverlay(title, msg, showRetry) {
               if (title) overlayTitle.textContent = title;
-              overlayMsg.textContent = msg || '';
-              retryBtn.style.display = showRetry ? 'inline-block' : 'none';
-              overlayEl.classList.remove('hidden');
+              overlayMsg.textContent = msg || "";
+              retryBtn.style.display = showRetry ? "inline-block" : "none";
+              overlayEl.classList.remove("hidden");
             }
             function hideOverlay() {
-              overlayEl.classList.add('hidden');
-              retryBtn.style.display = 'none';
+              overlayEl.classList.add("hidden");
+              retryBtn.style.display = "none";
             }
             function setStatus(msg) {
-              if (!overlayEl.classList.contains('hidden')) overlayMsg.textContent = msg;
+              if (!overlayEl.classList.contains("hidden")) overlayMsg.textContent = msg;
             }
             function clearTimers() {
               if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
               if (connectWatchdog) { clearTimeout(connectWatchdog); connectWatchdog = null; }
               if (pillTimer) { clearTimeout(pillTimer); pillTimer = null; }
+              if (pendingMoveTimer) { clearTimeout(pendingMoveTimer); pendingMoveTimer = null; }
             }
-            function hidePill() { pillEl.style.display = 'none'; }
+            function hidePill() { pillEl.style.display = "none"; }
             function captureFrozenFrame() {
               try {
-                var c = screenEl.querySelector('canvas');
+                var c = screenEl.querySelector("canvas");
                 if (c && c.width > 0 && c.height > 0) {
-                  frozenEl.src = c.toDataURL('image/jpeg', 0.8);
-                  frozenEl.style.display = 'block';
+                  frozenEl.src = c.toDataURL("image/jpeg", 0.8);
+                  frozenEl.style.display = "block";
                 }
               } catch (e) {}
             }
             function clearFrozenFrame() {
-              frozenEl.style.display = 'none';
-              frozenEl.removeAttribute('src');
+              frozenEl.style.display = "none";
+              frozenEl.removeAttribute("src");
+            }
+            function syncNativeCursorVisibility(inst, showNative) {
+              if (!inst) return;
+              inst.showDotCursor = false;
+              var cc = inst._cursor && inst._cursor._canvas;
+              if (cc) {
+                cc.style.display = showNative ? "" : "none";
+                cc.style.visibility = showNative ? "" : "hidden";
+                cc.style.opacity = showNative ? "1" : "0";
+              }
+            }
+            function enforceTouchNone() {
+              screenEl.style.touchAction = "none";
+              if (rfb && rfb._screen) {
+                rfb._screen.style.overflow = "hidden";
+                rfb._screen.style.touchAction = "none";
+              }
+              var c = (rfb && rfb._canvas) || screenEl.querySelector("canvas");
+              if (c) c.style.touchAction = "none";
+            }
+            function getCanvasInfo() {
+              var c = (rfb && rfb._canvas) || screenEl.querySelector("canvas");
+              if (!c) return null;
+              var rect = c.getBoundingClientRect();
+              if (!rect.width || !rect.height) return null;
+              var fbW = (rfb && rfb._fbWidth) ? rfb._fbWidth : (c.width || 720);
+              var fbH = (rfb && rfb._fbHeight) ? rfb._fbHeight : (c.height || 1104);
+              return { el: c, rect: rect, fbW: fbW, fbH: fbH };
+            }
+            function syncArrow() {
+              if (!connected || !isTouchPointer || touchMode !== "mouse_arrow") {
+                arrowEl.style.display = "none";
+                return;
+              }
+              var info = getCanvasInfo();
+              if (!info) return;
+              var px = info.rect.left + (curX / Math.max(1, info.fbW)) * info.rect.width;
+              var py = info.rect.top + (curY / Math.max(1, info.fbH)) * info.rect.height;
+              arrowEl.style.display = "block";
+              arrowEl.style.transform = "translate3d(" + Math.round(px) + "px," + Math.round(py) + "px,0)";
+            }
+            function markTouchActive() {
+              if (!isTouchPointer) {
+                isTouchPointer = true;
+                syncNativeCursorVisibility(rfb, false);
+              }
+              syncArrow();
+            }
+            function clientToFb(cx, cy) {
+              var info = getCanvasInfo();
+              if (!info) return null;
+              return {
+                x: Math.max(0, Math.min(info.fbW - 1, Math.round(((cx - info.rect.left) / info.rect.width) * info.fbW))),
+                y: Math.max(0, Math.min(info.fbH - 1, Math.round(((cy - info.rect.top) / info.rect.height) * info.fbH)))
+              };
+            }
+            function getSensitivity() {
+              var info = getCanvasInfo();
+              if (!info) return 1.8;
+              return Math.max(1.25, Math.min(3.2, (info.fbW / info.rect.width) * 1.25));
+            }
+            function sendPointerWire(mask) {
+              if (!rfb || rfb._rfbConnectionState !== "connected" || !rfb._sock || !RFBCtor || !RFBCtor.messages) return;
+              lastMoveSentAt = Date.now();
+              try {
+                RFBCtor.messages.pointerEvent(rfb._sock, curX, curY, mask);
+              } catch (e) {}
+            }
+            function sendPointer(x, y, mask) {
+              var info = getCanvasInfo();
+              var maxW = info ? Math.max(0, info.fbW - 1) : 719;
+              var maxH = info ? Math.max(0, info.fbH - 1) : 1103;
+              curX = Math.max(0, Math.min(maxW, Math.round(x)));
+              curY = Math.max(0, Math.min(maxH, Math.round(y)));
+              syncArrow();
+              var wsObj = rfb && rfb._sock && rfb._sock._websocket;
+              var interval = (wsObj && wsObj.bufferedAmount > 16384) ? 40 : 16;
+              if (mask !== 0 || Date.now() - lastMoveSentAt >= interval) {
+                if (pendingMoveTimer) { clearTimeout(pendingMoveTimer); pendingMoveTimer = null; }
+                sendPointerWire(mask);
+              } else if (!pendingMoveTimer) {
+                pendingMoveTimer = setTimeout(function () {
+                  pendingMoveTimer = null;
+                  sendPointerWire(0);
+                }, interval);
+              }
+            }
+            function sendClick(mask) {
+              sendPointer(curX, curY, mask);
+              setTimeout(function () { sendPointer(curX, curY, 0); }, 40);
+            }
+            function sendClickAt(x, y, mask) {
+              sendPointer(x, y, mask);
+              setTimeout(function () { sendPointer(x, y, 0); }, 40);
+            }
+            function sendDoubleClick() {
+              sendPointer(curX, curY, 1);
+              setTimeout(function () {
+                sendPointer(curX, curY, 0);
+                setTimeout(function () {
+                  sendPointer(curX, curY, 1);
+                  setTimeout(function () { sendPointer(curX, curY, 0); }, 40);
+                }, 65);
+              }, 40);
             }
             function destroyRfb() {
               if (rfb) {
                 var old = rfb; rfb = null;
                 try { old.disconnect(); } catch (e) {}
               }
+              arrowEl.style.display = "none";
             }
 
-            window.addEventListener('error', function (ev) {
-              var msg = (ev && ev.message) ? ev.message : 'Script error';
-              if (!connected) showOverlay('Viewer Error', msg, true);
+            window.addEventListener("error", function (ev) {
+              var msg = (ev && ev.message) ? ev.message : "Script error";
+              if (!connected) showOverlay("Viewer Error", msg, true);
             });
-            window.addEventListener('unhandledrejection', function (ev) {
+            window.addEventListener("unhandledrejection", function (ev) {
               var r = ev && ev.reason;
-              var msg = (r && r.message) ? r.message : String(r || 'Load failed');
-              if (!connected) showOverlay('Viewer Load Error', msg, true);
+              var msg = (r && r.message) ? r.message : String(r || "Load failed");
+              if (!connected) showOverlay("Viewer Load Error", msg, true);
             });
+            window.addEventListener("resize", syncArrow);
 
             function withTimeout(promise, ms, label) {
               return new Promise(function (resolve, reject) {
                 var done = false;
                 var t = setTimeout(function () {
-                  if (!done) { done = true; reject(new Error(label + ' timed out')); }
+                  if (!done) { done = true; reject(new Error(label + " timed out")); }
                 }, ms);
                 promise.then(function (v) {
                   if (!done) { done = true; clearTimeout(t); resolve(v); }
@@ -808,57 +926,53 @@ jobs:
                 });
               });
             }
-
             function loadRFBModule() {
               if (cachedRFB) return Promise.resolve(cachedRFB);
-              setStatus('Loading desktop viewer...');
-              return withTimeout(import('./novnc-bundle.js'), 15000, 'Viewer bundle')
+              setStatus("Loading desktop viewer...");
+              return withTimeout(import("./novnc-bundle.js"), 15000, "Viewer bundle")
                 .then(function (m) { cachedRFB = m.default || m; return cachedRFB; })
                 .catch(function () {
-                  setStatus('Retrying viewer module...');
-                  return withTimeout(import('./core/rfb.js'), 20000, 'Viewer core')
+                  setStatus("Retrying viewer module...");
+                  return withTimeout(import("./core/rfb.js"), 20000, "Viewer core")
                     .then(function (m) { cachedRFB = m.default || m; return cachedRFB; });
                 });
             }
-
             function fetchConfig() {
-              setStatus('Fetching session config...');
+              setStatus("Fetching session config...");
               return withTimeout(
-                fetch('./ws-config.json?t=' + Date.now(), { cache: 'no-store' })
+                fetch("./ws-config.json?t=" + Date.now(), { cache: "no-store" })
                   .then(function (r) {
-                    if (!r.ok) throw new Error('Config HTTP ' + r.status);
+                    if (!r.ok) throw new Error("Config HTTP " + r.status);
                     return r.json();
                   })
                   .then(function (d) {
-                    var p = (d && d.password) ? String(d.password) : '';
-                    if (!p) throw new Error('Missing session password');
+                    var p = (d && d.password) ? String(d.password) : "";
+                    if (!p) throw new Error("Missing session password");
                     return p;
                   }),
                 10000,
-                'Session config'
+                "Session config"
               );
             }
-
             function scheduleReconnect(reason) {
               clearTimers();
               if (isManualDisconnect) return;
               if (retryCount >= maxRetries) {
                 hidePill(); clearFrozenFrame();
-                showOverlay('Connection lost', (reason || 'Session paused.') + ' Tap Reconnect.', true);
+                showOverlay("Connection lost", (reason || "Session paused.") + " Tap Reconnect.", true);
                 return;
               }
               retryCount++;
               var delay = Math.min(2500, 500 + retryCount * 220);
               if (hasConnectedOnce) {
                 pillTimer = setTimeout(function () {
-                  if (!connected) { pillEl.textContent = 'Reconnecting...'; pillEl.style.display = 'block'; }
+                  if (!connected) { pillEl.textContent = "Reconnecting..."; pillEl.style.display = "block"; }
                 }, 1800);
               } else {
-                showOverlay('Connecting to SYED RDP Desktop 2027...', (reason ? reason + ' - ' : '') + 'Retrying (' + retryCount + ')...', false);
+                showOverlay("Connecting to SYED RDP Desktop 2027...", (reason ? reason + " - " : "") + "Retrying (" + retryCount + ")...", false);
               }
               retryTimer = setTimeout(function () { connectNow(false); }, delay);
             }
-
             function connectNow(isUser) {
               clearTimers();
               if (isUser) { retryCount = 0; isManualDisconnect = false; }
@@ -867,19 +981,18 @@ jobs:
               destroyRfb();
               connected = false;
               if (!hasConnectedOnce) {
-                showOverlay('Connecting to SYED RDP Desktop 2027...', 'Loading desktop viewer...', false);
+                showOverlay("Connecting to SYED RDP Desktop 2027...", "Loading desktop viewer...", false);
               }
-
               Promise.all([loadRFBModule(), fetchConfig()]).then(function (res) {
                 if (myGen !== connectionGen) return;
-                setStatus('Opening live stream...');
-                screenEl.innerHTML = '';
-                var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/websockify';
-                var RFBCtor = res[0];
+                setStatus("Opening live stream...");
+                screenEl.innerHTML = "";
+                var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/websockify";
+                RFBCtor = res[0];
                 var inst = new RFBCtor(screenEl, url, {
                   credentials: { password: res[1] },
                   shared: true,
-                  wsProtocols: ['binary']
+                  wsProtocols: ["binary"]
                 });
                 inst.scaleViewport = true;
                 inst.resizeSession = false;
@@ -892,35 +1005,42 @@ jobs:
                 connectWatchdog = setTimeout(function () {
                   if (myGen !== connectionGen || connected) return;
                   destroyRfb();
-                  scheduleReconnect('Stream timeout');
+                  scheduleReconnect("Stream timeout");
                 }, 10000);
 
-                inst.addEventListener('connect', function () {
+                inst.addEventListener("connect", function () {
                   if (myGen !== connectionGen) return;
                   clearTimers();
+                  var firstConnect = !hasConnectedOnce;
                   connected = true;
                   hasConnectedOnce = true;
                   retryCount = 0;
                   hidePill();
                   hideOverlay();
-                  setTimeout(clearFrozenFrame, 120);
+                  enforceTouchNone();
+                  syncNativeCursorVisibility(inst, !isTouchPointer);
+                  var info = getCanvasInfo();
+                  if (info && firstConnect) {
+                    curX = Math.round(info.fbW / 2);
+                    curY = Math.round(info.fbH / 2);
+                  }
+                  setTimeout(function () { clearFrozenFrame(); enforceTouchNone(); syncArrow(); }, 120);
                   try { inst.focus(); } catch (e) {}
                 });
-
-                inst.addEventListener('disconnect', function (ev) {
+                inst.addEventListener("disconnect", function (ev) {
                   if (myGen !== connectionGen) return;
                   clearTimers();
-                  var clean = ev && ev.detail && ev.detail.clean;
                   connected = false;
+                  arrowEl.style.display = "none";
                   if (isManualDisconnect) {
                     hidePill(); clearFrozenFrame();
-                    showOverlay('Disconnected', 'Tap Reconnect to resume.', true);
+                    showOverlay("Disconnected", "Tap Reconnect to resume.", true);
                     return;
                   }
-                  scheduleReconnect(clean ? 'Stream closed' : 'Connection dropped');
+                  var clean = ev && ev.detail && ev.detail.clean;
+                  scheduleReconnect(clean ? "Stream closed" : "Connection dropped");
                 });
-
-                inst.addEventListener('credentialsrequired', function () {
+                inst.addEventListener("credentialsrequired", function () {
                   if (myGen !== connectionGen) return;
                   fetchConfig().then(function (pw) {
                     if (rfb === inst) inst.sendCredentials({ password: pw });
@@ -928,224 +1048,304 @@ jobs:
                 });
               }).catch(function (err) {
                 if (myGen !== connectionGen) return;
-                scheduleReconnect((err && err.message) ? err.message : 'Load error');
+                scheduleReconnect((err && err.message) ? err.message : "Load error");
               });
             }
 
-            // Trackpad mouse_arrow controls (5px deadzone, relative move, ZERO arrow jump on tap/double-tap)
-            function getCanvasRect() {
-              var c = screenEl.querySelector('canvas');
-              return c ? { el: c, rect: c.getBoundingClientRect() } : null;
-            }
-            function clampCursor(x, y) {
-              var info = getCanvasRect();
-              if (!info || !info.rect.width || !info.rect.height) return { x: x, y: y };
-              return {
-                x: Math.max(0, Math.min(info.el.width || 720, x)),
-                y: Math.max(0, Math.min(info.el.height || 1104, y))
-              };
-            }
-            function fbToClient(fx, fy) {
-              var info = getCanvasRect();
-              if (!info || !info.rect.width || !info.rect.height) return null;
-              var cw = info.el.width || 720, ch = info.el.height || 1104;
-              return {
-                cx: info.rect.left + (fx / cw) * info.rect.width,
-                cy: info.rect.top + (fy / ch) * info.rect.height,
-                el: info.el
-              };
-            }
-            function clientToFb(cx, cy) {
-              var info = getCanvasRect();
-              if (!info || !info.rect.width || !info.rect.height) return null;
-              var cw = info.el.width || 720, ch = info.el.height || 1104;
-              return clampCursor(((cx - info.rect.left) / info.rect.width) * cw, ((cy - info.rect.top) / info.rect.height) * ch);
-            }
-            function dispatchMouse(type, fx, fy, buttons, button) {
-              var pt = fbToClient(fx, fy);
-              if (!pt) return;
-              pt.el.dispatchEvent(new MouseEvent(type, {
-                bubbles: true, cancelable: true, view: window,
-                clientX: pt.cx, clientY: pt.cy, buttons: buttons, button: button || 0
-              }));
-            }
-            function sendMove(fx, fy, buttons) {
-              var c = clampCursor(fx, fy); curX = c.x; curY = c.y;
-              dispatchMouse('mousemove', curX, curY, buttons || 0, 0);
-            }
-            function sendClick(btnMask) {
-              var button = (btnMask === 2) ? 2 : (btnMask === 4 ? 1 : 0);
-              dispatchMouse('mousemove', curX, curY, 0, 0);
-              dispatchMouse('mousedown', curX, curY, btnMask, button);
-              dispatchMouse('mouseup', curX, curY, 0, button);
-            }
-            function sendWheel(dy) {
-              var pt = fbToClient(curX, curY);
-              if (!pt) return;
-              pt.el.dispatchEvent(new WheelEvent('wheel', {
-                bubbles: true, cancelable: true, clientX: pt.cx, clientY: pt.cy, deltaY: dy, deltaMode: 0
-              }));
-            }
+            // Exact A1-bawal trackpad engine from DesktopCanvasViewer.tsx (zero arrow jump, zero freeze, exact RFB masks)
+            var activeTouchId = null;
+            var trackingSingleTouch = false;
+            var activePointerId = null;
+            var startX = 0, startY = 0, lastX = 0, lastY = 0, startTime = 0;
+            var movedBeyondDeadzone = false, hadTwoFingers = false;
+            var twoFingerStartY = 0, twoFingerMoved = false, scrollRemainder = 0;
+            var dragArmTimer = null, dragArmed = false, isDragging = false;
 
-            function isUi(t) { return !!(t && t.closest && t.closest('#dockWrap,#overlay,#pill')); }
-
-            var tActive = false, tId = null, startX = 0, startY = 0, lastX = 0, lastY = 0;
-            var tStart = 0, moved = false, dragArmed = false, isDragging = false, lastTap = 0;
-            var twoF = false, twoY = 0, wheelRem = 0, lpTimer = null;
-            function clearLp() { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } }
-
-            screenEl.addEventListener('touchstart', function (e) {
-              if (isUi(e.target)) return;
-              if (e.cancelable) e.preventDefault();
-              e.stopImmediatePropagation();
-              clearLp();
-              if (e.touches.length === 1) {
-                var t = e.touches[0];
-                tActive = true; tId = t.identifier; twoF = false;
-                startX = lastX = t.clientX; startY = lastY = t.clientY;
-                tStart = Date.now(); moved = false; isDragging = false;
-                dragArmed = (tStart - lastTap) < 280;
-                lastTap = tStart;
-                lpTimer = setTimeout(function () {
-                  if (tActive && !moved && !twoF && !isDragging) {
-                    if (touchMode === 'direct_touch') {
-                      var p = clientToFb(startX, startY);
-                      if (p) { curX = p.x; curY = p.y; }
-                    }
-                    sendClick(2);
-                    tActive = false;
-                  }
-                }, 450);
-              } else if (e.touches.length >= 2) {
-                twoF = true; tActive = false;
-                twoY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-                wheelRem = 0;
+            function isUiControl(t) {
+              return !!(t && t.closest && t.closest("button,input,select,#dockWrap,#overlay,#pill"));
+            }
+            function clearLongPress() {
+              if (dragArmTimer !== null) { clearTimeout(dragArmTimer); dragArmTimer = null; }
+            }
+            function releaseDragIfNeeded() {
+              if (isDragging) {
+                isDragging = false;
+                sendPointer(curX, curY, 0);
               }
-            }, { passive: false, capture: true });
-
-            screenEl.addEventListener('touchmove', function (e) {
-              if (isUi(e.target)) return;
-              if (e.cancelable) e.preventDefault();
-              e.stopImmediatePropagation();
-              if (twoF && e.touches.length >= 2) {
-                var ny = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-                wheelRem += (twoY - ny); twoY = ny;
-                while (Math.abs(wheelRem) >= 18) {
-                  var step = wheelRem > 0 ? 45 : -45;
-                  sendWheel(step);
-                  wheelRem += wheelRem > 0 ? -18 : 18;
+            }
+            function resetGestureState() {
+              clearLongPress();
+              releaseDragIfNeeded();
+              activeTouchId = null;
+              trackingSingleTouch = false;
+              activePointerId = null;
+              hadTwoFingers = false;
+              dragArmed = false;
+              isDragging = false;
+              movedBeyondDeadzone = false;
+              twoFingerMoved = false;
+              scrollRemainder = 0;
+            }
+            function findTouchById(touches, id) {
+              if (!touches.length) return null;
+              if (id !== null) {
+                for (var i = 0; i < touches.length; i++) {
+                  if (touches[i].identifier === id) return touches[i];
                 }
+              }
+              return touches[0];
+            }
+            function beginSingleGesture(cx, cy) {
+              trackingSingleTouch = true;
+              startX = lastX = cx;
+              startY = lastY = cy;
+              startTime = Date.now();
+              movedBeyondDeadzone = false;
+              hadTwoFingers = false;
+              dragArmed = false;
+              isDragging = false;
+              scrollRemainder = 0;
+              dragArmTimer = setTimeout(function () {
+                if (!movedBeyondDeadzone && !hadTwoFingers && trackingSingleTouch) {
+                  dragArmed = true;
+                  try { if (navigator.vibrate) navigator.vibrate(10); } catch (e) {}
+                }
+              }, 240);
+            }
+            function moveSingleGesture(cx, cy) {
+              if (!trackingSingleTouch) {
+                trackingSingleTouch = true;
+                startX = lastX = cx;
+                startY = lastY = cy;
+                startTime = Date.now();
+                movedBeyondDeadzone = true;
+                hadTwoFingers = false;
+                dragArmed = false;
+                isDragging = false;
+                scrollRemainder = 0;
+                clearLongPress();
                 return;
               }
-              if (!tActive) return;
-              var t = null;
-              for (var i = 0; i < e.touches.length; i++) {
-                if (e.touches[i].identifier === tId) { t = e.touches[i]; break; }
-              }
-              if (!t) return;
-              if (!moved) {
-                if (Math.hypot(t.clientX - startX, t.clientY - startY) < 5) return;
-                moved = true; clearLp();
+              if (!movedBeyondDeadzone) {
+                if (Math.hypot(cx - startX, cy - startY) < 5) return;
+                movedBeyondDeadzone = true;
+                clearLongPress();
                 if (dragArmed) {
                   isDragging = true;
-                  if (touchMode === 'direct_touch') {
+                  if (touchMode === "direct_touch") {
                     var sp = clientToFb(startX, startY);
-                    if (sp) { curX = sp.x; curY = sp.y; }
+                    if (sp) sendPointer(sp.x, sp.y, 1);
+                  } else {
+                    sendPointer(curX, curY, 1);
                   }
-                  dispatchMouse('mousemove', curX, curY, 0, 0);
-                  dispatchMouse('mousedown', curX, curY, 1, 0);
                 }
-                lastX = t.clientX; lastY = t.clientY;
+                lastX = cx; lastY = cy;
                 return;
               }
-              var dx = t.clientX - lastX, dy = t.clientY - lastY;
-              lastX = t.clientX; lastY = t.clientY;
+              var dx = cx - lastX, dy = cy - lastY;
+              lastX = cx; lastY = cy;
               if (isDragging) {
-                if (touchMode === 'direct_touch') {
-                  var dp = clientToFb(t.clientX, t.clientY);
-                  if (dp) sendMove(dp.x, dp.y, 1);
+                if (touchMode === "direct_touch") {
+                  var dp = clientToFb(cx, cy);
+                  if (dp) sendPointer(dp.x, dp.y, 1);
                 } else {
-                  sendMove(curX + dx * sens, curY + dy * sens, 1);
+                  var s1 = getSensitivity();
+                  sendPointer(curX + dx * s1, curY + dy * s1, 1);
                 }
                 return;
               }
-              if (touchMode === 'mouse_arrow') {
-                sendMove(curX + dx * sens, curY + dy * sens, 0);
+              if (touchMode === "mouse_arrow") {
+                var s2 = getSensitivity();
+                sendPointer(curX + dx * s2, curY + dy * s2, 0);
               } else {
-                wheelRem += -dy;
-                while (Math.abs(wheelRem) >= 20) {
-                  sendWheel(wheelRem > 0 ? 45 : -45);
-                  wheelRem += wheelRem > 0 ? -20 : 20;
+                var pt = clientToFb(cx, cy);
+                scrollRemainder += dy;
+                while (scrollRemainder >= 20) { if (pt) sendClickAt(pt.x, pt.y, 8); scrollRemainder -= 20; }
+                while (scrollRemainder <= -20) { if (pt) sendClickAt(pt.x, pt.y, 16); scrollRemainder += 20; }
+              }
+            }
+            function endSingleGesture() {
+              if (isDragging) {
+                releaseDragIfNeeded();
+                resetGestureState();
+                return;
+              }
+              if (!movedBeyondDeadzone && trackingSingleTouch) {
+                var elapsed = Date.now() - startTime;
+                if (elapsed >= 450) {
+                  if (touchMode === "direct_touch") {
+                    var pr = clientToFb(startX, startY);
+                    if (pr) sendClickAt(pr.x, pr.y, 4);
+                  } else {
+                    sendClick(4);
+                  }
+                } else {
+                  if (touchMode === "direct_touch") {
+                    var pl = clientToFb(startX, startY);
+                    if (pl) sendClickAt(pl.x, pl.y, 1);
+                  } else {
+                    sendClick(1);
+                  }
                 }
               }
-            }, { passive: false, capture: true });
+              resetGestureState();
+            }
 
-            function endTouch(e) {
-              if (isUi(e.target)) return;
+            function handlePointerOrMouse(e) {
+              if (isUiControl(e.target) || !connected) return;
+              if (typeof PointerEvent !== "undefined" && e instanceof PointerEvent) {
+                if (e.pointerType === "touch" || e.pointerType === "pen") {
+                  var isFallback = (Date.now() - lastTouchEventAt) > 120;
+                  lastTouchActivity = Date.now();
+                  markTouchActive();
+                  if (e.cancelable) e.preventDefault();
+                  e.stopImmediatePropagation();
+                  if (isFallback) {
+                    if (e.type === "pointerdown") {
+                      if (activePointerId !== null && activePointerId !== e.pointerId) resetGestureState();
+                      if (activePointerId === null) {
+                        activePointerId = e.pointerId;
+                        clearLongPress();
+                        beginSingleGesture(e.clientX, e.clientY);
+                      }
+                    } else if (e.type === "pointermove" && (activePointerId === null || activePointerId === e.pointerId)) {
+                      activePointerId = e.pointerId;
+                      moveSingleGesture(e.clientX, e.clientY);
+                    } else if (e.type === "pointerup" && (activePointerId === null || activePointerId === e.pointerId)) {
+                      clearLongPress();
+                      endSingleGesture();
+                    } else if (e.type === "pointercancel") {
+                      resetGestureState();
+                    }
+                  }
+                  return;
+                }
+                if (e.pointerType === "mouse" && (Date.now() - lastTouchActivity) > 900) {
+                  isTouchPointer = false;
+                  syncNativeCursorVisibility(rfb, true);
+                  syncArrow();
+                }
+                return;
+              }
+              if ((Date.now() - lastTouchActivity) < 800) {
+                if (e.cancelable) e.preventDefault();
+                e.stopImmediatePropagation();
+              }
+            }
+            ["pointerdown", "pointermove", "pointerup", "pointercancel", "mousedown", "mousemove", "mouseup", "click", "contextmenu"].forEach(function (evName) {
+              window.addEventListener(evName, handlePointerOrMouse, { capture: true, passive: false });
+            });
+
+            window.addEventListener("touchstart", function (e) {
+              if (isUiControl(e.target) || !connected) return;
+              lastTouchEventAt = lastTouchActivity = Date.now();
+              markTouchActive();
               if (e.cancelable) e.preventDefault();
               e.stopImmediatePropagation();
-              clearLp();
-              if (isDragging) {
-                dispatchMouse('mouseup', curX, curY, 0, 0);
-                isDragging = false; dragArmed = false; tActive = false; tId = null;
+              clearLongPress();
+              dragArmed = false;
+              if (e.touches.length === 1) {
+                var t = e.touches[0];
+                activeTouchId = t.identifier;
+                beginSingleGesture(t.clientX, t.clientY);
+              } else if (e.touches.length >= 2) {
+                hadTwoFingers = true;
+                trackingSingleTouch = false;
+                activeTouchId = null;
+                twoFingerStartY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                twoFingerMoved = false;
+                scrollRemainder = 0;
+              }
+            }, { capture: true, passive: false });
+
+            window.addEventListener("touchmove", function (e) {
+              if (isUiControl(e.target) || !connected) return;
+              lastTouchEventAt = lastTouchActivity = Date.now();
+              markTouchActive();
+              if (e.cancelable) e.preventDefault();
+              e.stopImmediatePropagation();
+              if (e.touches.length >= 2) {
+                hadTwoFingers = true;
+                clearLongPress();
+                var cy2 = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                var dy2 = cy2 - twoFingerStartY;
+                twoFingerStartY = cy2;
+                if (Math.abs(dy2) > 2) twoFingerMoved = true;
+                scrollRemainder += dy2;
+                while (scrollRemainder >= 18) { sendClick(8); scrollRemainder -= 18; }
+                while (scrollRemainder <= -18) { sendClick(16); scrollRemainder += 18; }
                 return;
               }
-              if (tActive && !moved && !twoF) {
-                if (touchMode === 'direct_touch') {
-                  var p = clientToFb(startX, startY);
-                  if (p) { curX = p.x; curY = p.y; }
-                }
-                sendClick(1);
+              if (e.touches.length === 1 && !hadTwoFingers) {
+                var t = findTouchById(e.touches, activeTouchId);
+                if (t) { activeTouchId = t.identifier; moveSingleGesture(t.clientX, t.clientY); }
               }
-              if (e.touches.length === 0) { tActive = false; tId = null; twoF = false; dragArmed = false; }
-            }
-            screenEl.addEventListener('touchend', endTouch, { passive: false, capture: true });
-            screenEl.addEventListener('touchcancel', endTouch, { passive: false, capture: true });
+            }, { capture: true, passive: false });
 
-            // Controls
-            dockToggle.addEventListener('click', function () { dockEl.classList.toggle('open'); });
-            retryBtn.addEventListener('click', function () { connectNow(true); });
-            document.getElementById('btnRec').addEventListener('click', function () { dockEl.classList.remove('open'); connectNow(true); });
-            document.getElementById('btnRight').addEventListener('click', function () { sendClick(2); });
-            document.getElementById('btnMid').addEventListener('click', function () { sendClick(4); });
-            btnMode.addEventListener('click', function () {
-              touchMode = (touchMode === 'mouse_arrow') ? 'direct_touch' : 'mouse_arrow';
-              btnMode.textContent = (touchMode === 'mouse_arrow') ? 'Mouse' : 'Touch';
+            function onTouchEnd(e) {
+              if (isUiControl(e.target) || !connected) return;
+              lastTouchEventAt = lastTouchActivity = Date.now();
+              if (e.cancelable) e.preventDefault();
+              e.stopImmediatePropagation();
+              clearLongPress();
+              if (e.touches.length > 0) return;
+              if (hadTwoFingers) {
+                if (!twoFingerMoved) sendClick(4);
+                resetGestureState();
+                return;
+              }
+              endSingleGesture();
+            }
+            window.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+            window.addEventListener("touchcancel", function () { resetGestureState(); }, { capture: true, passive: false });
+
+            dockToggle.addEventListener("click", function () { dockEl.classList.toggle("open"); });
+            retryBtn.addEventListener("click", function () { connectNow(true); });
+            document.getElementById("btnRec").addEventListener("click", function () { dockEl.classList.remove("open"); connectNow(true); });
+            document.getElementById("btnRight").addEventListener("click", function () { dockEl.classList.remove("open"); sendClick(4); });
+            document.getElementById("btnMid").addEventListener("click", function () { dockEl.classList.remove("open"); sendClick(2); });
+            document.getElementById("btnDbl").addEventListener("click", function () { dockEl.classList.remove("open"); sendDoubleClick(); });
+            btnMode.addEventListener("click", function () {
+              touchMode = (touchMode === "mouse_arrow") ? "direct_touch" : "mouse_arrow";
+              btnMode.textContent = (touchMode === "mouse_arrow") ? "Mouse" : "Touch";
+              syncArrow();
+              dockEl.classList.remove("open");
             });
-            document.getElementById('btnFs').addEventListener('click', function () {
+            document.getElementById("btnFs").addEventListener("click", function () {
+              dockEl.classList.remove("open");
               try {
                 if (!document.fullscreenElement) document.documentElement.requestFullscreen();
                 else document.exitFullscreen();
               } catch (e) {}
             });
-            document.getElementById('btnKbd').addEventListener('click', function () {
-              dockEl.classList.remove('open');
-              kbdInput.value = '';
+            document.getElementById("btnKbd").addEventListener("click", function () {
+              dockEl.classList.remove("open");
+              kbdInput.value = "";
               kbdInput.focus();
             });
-            kbdInput.addEventListener('input', function () {
+            kbdInput.addEventListener("input", function () {
               if (!rfb || !kbdInput.value) return;
-              var val = kbdInput.value; kbdInput.value = '';
+              var val = kbdInput.value; kbdInput.value = "";
               for (var i = 0; i < val.length; i++) {
                 var code = val.charCodeAt(i);
-                rfb.sendKey(code, '', true);
-                rfb.sendKey(code, '', false);
+                rfb.sendKey(code, "", true);
+                rfb.sendKey(code, "", false);
               }
             });
-            kbdInput.addEventListener('keydown', function (e) {
+            kbdInput.addEventListener("keydown", function (e) {
               if (!rfb) return;
               var map = { Backspace: 0xff08, Enter: 0xff0d, Tab: 0xff09, Escape: 0xff1b, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54 };
               if (map[e.key]) {
                 e.preventDefault();
-                rfb.sendKey(map[e.key], e.code || '', true);
-                rfb.sendKey(map[e.key], e.code || '', false);
+                rfb.sendKey(map[e.key], e.code || "", true);
+                rfb.sendKey(map[e.key], e.code || "", false);
               }
             });
 
-            document.addEventListener('visibilitychange', function () {
+            document.addEventListener("visibilitychange", function () {
               if (!document.hidden && !connected && !isManualDisconnect) connectNow(false);
             });
-            window.addEventListener('online', function () {
+            window.addEventListener("online", function () {
               if (!connected && !isManualDisconnect) connectNow(false);
             });
 
